@@ -78,6 +78,10 @@ function save(){
  try{previous=JSON.parse(localStorage.getItem(KEY)||'{}');}catch(e){}
  const oldCards=new Map((previous.cards||[]).map(x=>[x.id,x]));
  const oldCats=new Map((previous.categories||[]).map(x=>[x.id,x]));
+ const oldSettings=previous.settings||defaultData().settings;
+ if(!suppressSettingsStamp && JSON.stringify(data.settings)!==JSON.stringify(oldSettings)){
+  try{localStorage.setItem('lexirecall_settings_updated_at',String(stamp));if(cloudUser?.id)localStorage.setItem('lexirecall_settings_updated_at_'+cloudUser.id,String(stamp));}catch(e){}
+ }
  data.cards.forEach(c=>{
   const old=oldCards.get(c.id),a={...c};delete a.updatedAt;
   const b=old?{...old}:null;if(b)delete b.updatedAt;
@@ -102,7 +106,7 @@ function reviewedToday(){return data.history.filter(h=>localDay(h.at)===localDay
 function mastered(){return data.cards.filter(c=>c.interval>=21).length;}
 
 // ---------------- LexiRecall Pro: FSRS + local-first + Supabase ----------------
-let fsrsSchedulerPromise=null, supabaseClient=null, cloudUser=null, cloudBusy=false;
+let fsrsSchedulerPromise=null, supabaseClient=null, cloudUser=null, cloudBusy=false, suppressSettingsStamp=false;
 const FSRS_MODULE_URL='https://esm.sh/ts-fsrs@6';
 async function getFsrScheduler(){
   if(!fsrsSchedulerPromise)fsrsSchedulerPromise=import(FSRS_MODULE_URL).then(async mod=>{
@@ -133,7 +137,7 @@ function accountView(){
  <div class="panel"><h3>وضعیت اتصال</h3><div class="notice">${configured?'تنظیمات Supabase پیدا شد. می‌توانی وارد حساب شوی.':'برای فعال‌شدن حساب و همگام‌سازی، فایل config.js را با URL و کلید عمومی پروژه Supabase تکمیل کن.'}</div>
  <div id="accountState" class="small muted">${cloudUser?'وارد شده‌ای: '+esc(cloudUser.email||'حساب کاربری'):'هنوز وارد حساب نشده‌ای.'}</div>
  <form id="authForm"><div class="fields"><div class="field"><label for="authEmail">ایمیل</label><input id="authEmail" type="email" required autocomplete="email" placeholder="name@example.com"></div><div class="field"><label for="authPassword">رمز عبور</label><input id="authPassword" type="password" required minlength="8" autocomplete="current-password" placeholder="حداقل ۸ کاراکتر"></div></div><div class="form-actions"><button class="btn primary" type="submit" ${configured?'':'disabled'}>ورود</button><button class="btn secondary" type="button" data-action="signup" ${configured?'':'disabled'}>ساخت حساب</button><button class="btn ghost" type="button" data-action="signout" ${cloudUser?'':'disabled'}>خروج</button></div></form>
- <hr class="divider"><h3>همگام‌سازی ابری</h3><p class="small muted">پس از ورود، اطلاعات حساب به‌صورت خودکار دریافت می‌شود. در اولین ورود هر دستگاه، اطلاعات موجود در فضای ابری مرجع است؛ کتابخانه محلی پیش از ورود نیز به‌صورت پشتیبان جداگانه حفظ می‌شود.</p><div class="action-row"><button class="btn primary" data-action="sync-now" ${cloudUser?'':'disabled'}>همگام‌سازی اکنون</button><span id="syncState" class="small muted">${cloudUser?'آماده همگام‌سازی':'برای همگام‌سازی ابتدا وارد شو.'}</span></div></div>
+ <hr class="divider"><h3>همگام‌سازی ابری</h3><p class="small muted">پس از ورود، اطلاعات محلی و ابری با هم ادغام می‌شوند؛ رکوردهای جدیدتر حفظ می‌شوند و هیچ کتابخانه‌ای صرفاً به‌دلیل همگام‌سازی جایگزین نمی‌شود. پیش از اولین ادغام نیز یک نسخه پشتیبان محلی نگهداری می‌شود.</p><div class="action-row"><button class="btn primary" data-action="sync-now" ${cloudUser?'':'disabled'}>همگام‌سازی اکنون</button><span id="syncState" class="small muted">${cloudUser?'آماده همگام‌سازی':'برای همگام‌سازی ابتدا وارد شو.'}</span></div></div>
  <div class="panel"><h3>امنیت و حریم خصوصی</h3><ul class="small"><li>کلید عمومی anon در مرورگر قرار می‌گیرد؛ امنیت داده‌ها با Row Level Security اعمال می‌شود.</li><li>هر رکورد به شناسه کاربر متصل است.</li><li>رمز عبور در برنامه ذخیره نمی‌شود؛ مدیریت آن بر عهده Supabase Auth است.</li><li>نسخه محلی حتی بدون اتصال ابری قابل استفاده است.</li></ul></div>`;
 }
 async function refreshAuthState(){
@@ -166,7 +170,7 @@ function persistCloudSnapshot(){
 function hasLocalLibrary(){return !!(data.categories.length||data.cards.length||data.history.length);}
 async function syncCloud(manual=false){
  const sb=initSupabase();if(!sb||!cloudUser||cloudBusy)return;
- cloudBusy=true;setSyncMessage('در حال دریافت اطلاعات ابری…');
+ cloudBusy=true;setSyncMessage('در حال بررسی و ادغام اطلاعات ابری و محلی…');
  try{
   const uid=cloudUser.id;
   const [catsRes,cardsRes,logsRes,settingsRes,tombRes]=await Promise.all([
@@ -177,69 +181,117 @@ async function syncCloud(manual=false){
    sb.from('lr_tombstones').select('*').eq('user_id',uid)
   ]);
   for(const r of [catsRes,cardsRes,logsRes,settingsRes,tombRes])if(r.error)throw r.error;
-  const remoteCats=catsRes.data||[],remoteCards=cardsRes.data||[],remoteLogs=logsRes.data||[];
+  const remoteCats=catsRes.data||[],remoteCards=cardsRes.data||[],remoteLogs=logsRes.data||[],remoteTombs=tombRes.data||[];
   const initKey='lexirecall_cloud_initialized_'+uid;
   const firstSync=localStorage.getItem(initKey)!=='1';
   const remoteHasData=remoteCats.length>0||remoteCards.length>0||remoteLogs.length>0||!!settingsRes.data;
-  const choiceKey='lexirecall_first_sync_choice_'+uid;
-  if(firstSync&&!remoteHasData&&hasLocalLibrary()){
-   if(localStorage.getItem(choiceKey)==='deferred'&&!manual){setSyncMessage('اطلاعات محلی روی این دستگاه باقی مانده؛ برای انتقال آن، دکمه همگام‌سازی را دستی بزن.');return;}
-   const uploadLocal=confirm('حساب ابری هنوز خالی است، اما این دستگاه اطلاعات محلی دارد. آیا می‌خواهی این اطلاعات برای اولین بار به حساب منتقل شود؟ اگر لغو کنی، اطلاعات محلی فقط روی همین دستگاه باقی می‌ماند.');
-   if(!uploadLocal){localStorage.setItem(choiceKey,'deferred');setSyncMessage('اطلاعات محلی حفظ شد؛ برای انتقال، همگام‌سازی را دستی اجرا کن.');return;}
+  const localHasData=hasLocalLibrary();
+
+  // On first connection, preserve a recoverable copy before any merge.
+  // Never replace the local library merely because the cloud already has data.
+  if(firstSync&&localHasData){
+   try{localStorage.setItem('lexirecall_premerge_backup_'+uid,JSON.stringify({savedAt:new Date().toISOString(),data:JSON.parse(JSON.stringify(data))}));}catch(e){}
+  }
+  if(firstSync&&!remoteHasData&&localHasData){
+   const choiceKey='lexirecall_first_sync_choice_'+uid;
+   if(localStorage.getItem(choiceKey)==='deferred'&&!manual){setSyncMessage('حساب ابری خالی است؛ اطلاعات محلی حفظ شده. برای انتقال، همگام‌سازی دستی را بزن.');return;}
+   const uploadLocal=confirm('حساب ابری هنوز خالی است، اما این دستگاه اطلاعات محلی دارد. آیا می‌خواهی این اطلاعات برای اولین بار به حساب منتقل شود؟');
+   if(!uploadLocal){localStorage.setItem(choiceKey,'deferred');setSyncMessage('اطلاعات محلی حفظ شد و چیزی به ابر ارسال نشد.');return;}
    localStorage.removeItem(choiceKey);
   }
-  if(firstSync&&remoteHasData){
-   // Preserve the pre-login local library as a recoverable snapshot, but never
-   // upload it over an existing cloud library on a device's first sign-in.
-   try{localStorage.setItem('lexirecall_precloud_backup_'+uid,JSON.stringify({savedAt:new Date().toISOString(),data}));}catch(e){}
-   const remoteTombs=tombRes.data||[];
-   const deleted=new Map(remoteTombs.map(t=>[t.kind+'|'+t.record_id,Number(t.deleted_at_ms||0)]));
-   data.categories=remoteCats.filter(r=>(deleted.get('category|'+r.id)||0)<Number(r.updated_at_ms||0)).map(r=>normalizeCategory(r.payload));
-   data.cards=remoteCards.filter(r=>(deleted.get('card|'+r.id)||0)<Number(r.updated_at_ms||0)).map(r=>normalizeCard(r.payload));
-   data.history=remoteLogs.map(r=>r.payload||{id:r.card_id,at:new Date(r.reviewed_at).getTime(),rating:r.rating});
-   data.settings=settingsRes.data?.payload?{...defaultData().settings,...settingsRes.data.payload}:defaultData().settings;
-   localStorage.setItem('lexirecall_tombstones_v1',JSON.stringify(remoteTombs.map(t=>({kind:t.kind,id:t.record_id,deletedAt:Number(t.deleted_at_ms||0)}))));
-   persistCloudSnapshot();
-   localStorage.setItem(initKey,'1');
-   render();
-   showToast('اطلاعات حساب ابری روی این دستگاه بارگذاری شد.');
-  }
-  const tombKey='lexirecall_tombstones_v1';let localTombs=[];try{localTombs=JSON.parse(localStorage.getItem(tombKey)||'[]');}catch(e){}
+
+  // Combine cloud and local deletion markers. A deletion marker wins over an
+  // older copy of the same record, but a genuinely newer recreation can return.
   const tombMap=new Map();
-  [...(tombRes.data||[]),...localTombs.map(t=>({kind:t.kind,record_id:t.id,deleted_at_ms:t.deletedAt}))].forEach(t=>{
-   const k=t.kind+'|'+(t.record_id||t.id),old=tombMap.get(k);
-   if(!old||Number(t.deleted_at_ms||t.deletedAt)>Number(old.deleted_at_ms||old.deletedAt))tombMap.set(k,t);
+  let localTombs=[];
+  try{localTombs=JSON.parse(localStorage.getItem('lexirecall_tombstones_v1')||'[]');}catch(e){}
+  [...remoteTombs,...localTombs.map(t=>({kind:t.kind,record_id:t.id,deleted_at_ms:t.deletedAt}))].forEach(t=>{
+   const k=t.kind+'|'+(t.record_id||t.id),stamp=Number(t.deleted_at_ms||t.deletedAt||0),old=tombMap.get(k);
+   if(!old||stamp>old.deletedAt)tombMap.set(k,{kind:t.kind,id:t.record_id||t.id,deletedAt:stamp});
   });
-  for(const [key,t] of tombMap){
-   const [kind,id]=key.split('|'),deletedAt=Number(t.deleted_at_ms||t.deletedAt);
-   if(kind==='card')data.cards=data.cards.filter(x=>!(x.id===id&&Number(x.updatedAt||0)<=deletedAt));
-   if(kind==='category')data.categories=data.categories.filter(x=>!(x.id===id&&Number(x.updatedAt||0)<=deletedAt));
-   if(kind==='subcategory')data.categories.forEach(c=>c.subcategories=c.subcategories.filter(x=>x.id!==id));
+  for(const t of tombMap.values()){
+   if(t.kind==='card')data.cards=data.cards.filter(x=>!(x.id===t.id&&Number(x.updatedAt||0)<=t.deletedAt));
+   if(t.kind==='category')data.categories=data.categories.filter(x=>!(x.id===t.id&&Number(x.updatedAt||0)<=t.deletedAt));
+   if(t.kind==='subcategory')data.categories.forEach(c=>c.subcategories=c.subcategories.filter(x=>x.id!==t.id));
   }
-  localTombs=[...tombMap.values()].map(t=>({kind:t.kind,id:t.record_id||t.id,deletedAt:Number(t.deleted_at_ms||t.deletedAt)}));
-  localStorage.setItem(tombKey,JSON.stringify(localTombs));
+
+  // Merge categories by stable ID and per-record update time. Keep local-only
+  // records; take the cloud version only when it is newer.
   const catMap=new Map(data.categories.map(x=>[x.id,x]));
-  for(const row of remoteCats){const tomb=tombMap.get('category|'+row.id);if(tomb&&Number(tomb.deleted_at_ms||tomb.deletedAt)>=Number(row.updated_at_ms||0))continue;const local=catMap.get(row.id);if(!local||Number(row.updated_at_ms)>Number(local.updatedAt||0)){const obj=row.payload;const idx=data.categories.findIndex(x=>x.id===row.id);if(idx>=0)data.categories[idx]=normalizeCategory(obj);else data.categories.push(normalizeCategory(obj));}}
+  for(const row of remoteCats){
+   const tomb=tombMap.get('category|'+row.id),remoteStamp=Math.max(Number(row.updated_at_ms)||0,Number(row.payload?.updatedAt)||0);
+   if(tomb&&tomb.deletedAt>=remoteStamp)continue;
+   const incoming=normalizeCategory(row.payload||{});incoming.updatedAt=remoteStamp||incoming.updatedAt;
+   incoming.subcategories=incoming.subcategories.filter(sub=>!tombMap.has('subcategory|'+sub.id));
+   const local=catMap.get(row.id);
+   if(!local){data.categories.push(incoming);catMap.set(row.id,incoming);}
+   else{
+    const localStamp=Number(local.updatedAt||0),remoteWins=remoteStamp>localStamp;
+    const winner=remoteWins?incoming:local,subMap=new Map();
+    for(const sub of (remoteWins?[...local.subcategories,...incoming.subcategories]:[...incoming.subcategories,...local.subcategories])){
+     if(tombMap.has('subcategory|'+sub.id))continue;
+     // When both devices edited different lessons under the same category,
+     // retain both. For the same lesson ID, the newer parent version wins.
+     if(!subMap.has(sub.id)||remoteWins)subMap.set(sub.id,sub);
+    }
+    winner.subcategories=[...subMap.values()];winner.updatedAt=Math.max(localStamp,remoteStamp);
+    const idx=data.categories.findIndex(x=>x.id===row.id);if(idx>=0)data.categories[idx]=winner;catMap.set(row.id,winner);
+   }
+  }
+
+  // Merge cards independently so edits on either device are not lost.
   const cardMap=new Map(data.cards.map(x=>[x.id,x]));
-  for(const row of remoteCards){const tomb=tombMap.get('card|'+row.id);if(tomb&&Number(tomb.deleted_at_ms||tomb.deletedAt)>=Number(row.updated_at_ms||0))continue;const local=cardMap.get(row.id);if(!local||Number(row.updated_at_ms)>Number(local.updatedAt||0)){const obj=row.payload;const idx=data.cards.findIndex(x=>x.id===row.id);if(idx>=0)data.cards[idx]=normalizeCard(obj);else data.cards.push(normalizeCard(obj));}}
+  for(const row of remoteCards){
+   const tomb=tombMap.get('card|'+row.id),remoteStamp=Math.max(Number(row.updated_at_ms)||0,Number(row.payload?.updatedAt)||0);
+   if(tomb&&tomb.deletedAt>=remoteStamp)continue;
+   const incoming=normalizeCard(row.payload||{});incoming.updatedAt=remoteStamp||incoming.updatedAt;
+   const local=cardMap.get(row.id);
+   if(!local){data.cards.push(incoming);cardMap.set(row.id,incoming);}
+   else if(remoteStamp>Number(local.updatedAt||0)){
+    const idx=data.cards.findIndex(x=>x.id===row.id);if(idx>=0)data.cards[idx]=incoming;cardMap.set(row.id,incoming);
+   }
+  }
+
+  // Review history is append-only and de-duplicated by its natural event key.
   const logKeys=new Set(data.history.map(h=>h.id+'|'+h.at+'|'+h.rating));
-  for(const row of remoteLogs){const h=row.payload||{id:row.card_id,at:new Date(row.reviewed_at).getTime(),rating:row.rating};const k=h.id+'|'+h.at+'|'+h.rating;if(!logKeys.has(k)){data.history.push(h);logKeys.add(k);}}
-  if(settingsRes.data?.payload)data.settings={...data.settings,...settingsRes.data.payload};
-  save();
-  setSyncMessage('در حال ارسال تغییرات محلی…');
+  for(const row of remoteLogs){
+   const h=row.payload||{id:row.card_id,at:new Date(row.reviewed_at).getTime(),rating:row.rating};
+   const k=h.id+'|'+h.at+'|'+h.rating;if(!logKeys.has(k)){data.history.push(h);logKeys.add(k);}
+  }
+
+  // Settings use their own timestamps; local changes are not blindly replaced.
+  const settingsKey='lexirecall_settings_updated_at_'+uid;
+  let localSettingsStamp=Number(localStorage.getItem(settingsKey)||localStorage.getItem('lexirecall_settings_updated_at')||0);
+  const remoteSettingsStamp=settingsRes.data?.updated_at?new Date(settingsRes.data.updated_at).getTime():0;
+  if(!localSettingsStamp&&JSON.stringify(data.settings)!==JSON.stringify(defaultData().settings))localSettingsStamp=Date.now();
+  let chosenSettingsStamp=Math.max(localSettingsStamp,remoteSettingsStamp);
+  if(settingsRes.data?.payload&&remoteSettingsStamp>localSettingsStamp){data.settings={...defaultData().settings,...settingsRes.data.payload};chosenSettingsStamp=remoteSettingsStamp;}
+  else if(!settingsRes.data&& !localSettingsStamp)chosenSettingsStamp=Date.now();
+  try{localStorage.setItem(settingsKey,String(chosenSettingsStamp));localStorage.setItem('lexirecall_settings_updated_at',String(chosenSettingsStamp));}catch(e){}
+
+  localStorage.setItem('lexirecall_tombstones_v1',JSON.stringify([...tombMap.values()]));
+  suppressSettingsStamp=true;
+  try{save();}finally{suppressSettingsStamp=false;}
+  render();
+
+  setSyncMessage('در حال ارسال نسخه ادغام‌شده…');
   const catRows=data.categories.map(c=>({user_id:uid,id:c.id,payload:c,updated_at_ms:Number(c.updatedAt)||Date.now()}));
   const cardRows=data.cards.map(c=>({user_id:uid,id:c.id,payload:c,updated_at_ms:Number(c.updatedAt)||Date.now()}));
   if(catRows.length){const r=await sb.from('lr_categories').upsert(catRows,{onConflict:'user_id,id'});if(r.error)throw r.error;}
   if(cardRows.length){const r=await sb.from('lr_cards').upsert(cardRows,{onConflict:'user_id,id'});if(r.error)throw r.error;}
   const logRows=data.history.slice(-10000).map(h=>({user_id:uid,card_id:String(h.id),reviewed_at:new Date(h.at).toISOString(),rating:String(h.rating),payload:h}));
   if(logRows.length){const r=await sb.from('lr_review_logs').upsert(logRows,{onConflict:'user_id,card_id,reviewed_at,rating',ignoreDuplicates:true});if(r.error)throw r.error;}
-  const tombRows=localTombs.map(t=>({user_id:uid,kind:t.kind,record_id:t.id,deleted_at_ms:t.deletedAt}));
+  const tombRows=[...tombMap.values()].map(t=>({user_id:uid,kind:t.kind,record_id:t.id,deleted_at_ms:t.deletedAt}));
   if(tombRows.length){const tr=await sb.from('lr_tombstones').upsert(tombRows,{onConflict:'user_id,kind,record_id'});if(tr.error)throw tr.error;}
-  const sr=await sb.from('lr_user_settings').upsert({user_id:uid,payload:data.settings,updated_at:new Date().toISOString()},{onConflict:'user_id'});if(sr.error)throw sr.error;
-  localStorage.setItem('lexirecall_cloud_initialized_'+uid,'1');
-  setSyncMessage('همگام‌سازی انجام شد · '+new Date().toLocaleTimeString('fa-IR'));showToast('همگام‌سازی با موفقیت انجام شد.');
- }catch(err){console.error(err);setSyncMessage('خطا: '+(err.message||'ارتباط ناموفق'));showToast('همگام‌سازی کامل نشد؛ اطلاعات محلی دست‌نخورده باقی ماند.');}
- finally{cloudBusy=false;}
+  const settingsPayload={user_id:uid,payload:data.settings,updated_at:new Date(chosenSettingsStamp||Date.now()).toISOString()};
+  const sr=await sb.from('lr_user_settings').upsert(settingsPayload,{onConflict:'user_id'});if(sr.error)throw sr.error;
+  localStorage.setItem(initKey,'1');
+  setSyncMessage('ادغام و همگام‌سازی انجام شد · '+new Date().toLocaleTimeString('fa-IR'));
+  showToast('اطلاعات محلی و ابری با موفقیت ادغام شدند.');
+ }catch(err){
+  console.error(err);setSyncMessage('خطا: '+(err.message||'ارتباط ناموفق'));
+  showToast('همگام‌سازی کامل نشد. نسخه محلی و پشتیبان پیش از ادغام حفظ شده‌اند.');
+ }finally{cloudBusy=false;}
 }
 function recordTombstone(kind,id){
  // Soft-delete queue is local and uploaded on the next sync; no immediate cloud delete.
