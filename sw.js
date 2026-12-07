@@ -1,5 +1,5 @@
 'use strict';
-const CACHE_NAME = 'lexirecall-shell-v8';
+const CACHE_NAME = 'lexirecall-shell-v9';
 const APP_SHELL = ['./', './index.html', './manifest.webmanifest'];
 
 self.addEventListener('install', event => {
