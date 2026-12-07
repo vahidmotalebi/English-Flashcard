@@ -68,12 +68,12 @@ return {id:c.id||uid(),categoryId:String(c.categoryId||c.category_id||''),subcat
 }
 let activePracticeMode='flashcard';
 let data=loadData(), tab='dashboard', editId=null, revealed=false, typedAnswer='', reviewId=null, forceReview=false, searchTerm='', toastTimer=null, importMode='merge', importTarget=null, sessionReviewed=0, selectedPracticeIds=[], activePracticeIds=null, practiceQueueIds=null;
-function normalizeCategory(c){return {id:String(c.id||uid()),updatedAt:Number(c.updatedAt)||now(),name:String(c.name||'').trim(),priority:['High','Medium','Low'].includes(c.priority)?c.priority:'Medium',subcategories:Array.isArray(c.subcategories)?c.subcategories.map(x=>typeof x==='string'?{id:uid(),name:x}:{id:String(x.id||uid()),name:String(x.name||'').trim()}).filter(x=>x.name):[]};}
+function normalizeCategory(c){const stamp=Number(c.updatedAt)||now();return {id:String(c.id||uid()),updatedAt:stamp,name:String(c.name||'').trim(),priority:['High','Medium','Low'].includes(c.priority)?c.priority:'Medium',subcategories:Array.isArray(c.subcategories)?c.subcategories.map(x=>typeof x==='string'?{id:uid(),name:x,updatedAt:stamp}:{id:String(x.id||uid()),name:String(x.name||'').trim(),updatedAt:Number(x.updatedAt)||stamp}).filter(x=>x.name):[]};}
 function categoryById(id){return data.categories.find(x=>x.id===id);}
 function subcategoryById(cat,id){return cat?.subcategories.find(x=>x.id===id);}
 function cardLocation(c){const cat=categoryById(c.categoryId),sub=subcategoryById(cat,c.subcategoryId);return cat&&sub?`${cat.name} / ${sub.name}`:'بدون دسته‌بندی (کارت قدیمی)';}
 function dueCards(){if(Array.isArray(practiceQueueIds))return practiceQueueIds.map(id=>data.cards.find(c=>c.id===id)).filter(Boolean);return data.cards.filter(c=>c.due<=now()).sort((a,b)=>a.due-b.due);}
-function save(){
+function save(forceFresh=false){
  const stamp=now();let previous={cards:[],categories:[]};
  try{previous=JSON.parse(localStorage.getItem(KEY)||'{}');}catch(e){}
  const oldCards=new Map((previous.cards||[]).map(x=>[x.id,x]));
@@ -85,15 +85,15 @@ function save(){
  data.cards.forEach(c=>{
   const old=oldCards.get(c.id),a={...c};delete a.updatedAt;
   const b=old?{...old}:null;if(b)delete b.updatedAt;
-  c.updatedAt=(!old||JSON.stringify(a)!==JSON.stringify(b))?stamp:(Number(old.updatedAt)||Number(c.updatedAt)||stamp);
+  c.updatedAt=(forceFresh||!old||JSON.stringify(a)!==JSON.stringify(b))?stamp:(Number(old.updatedAt)||Number(c.updatedAt)||stamp);
  });
  data.categories.forEach(c=>{
   const old=oldCats.get(c.id),a={...c};delete a.updatedAt;
   const b=old?{...old}:null;if(b)delete b.updatedAt;
-  c.updatedAt=(!old||JSON.stringify(a)!==JSON.stringify(b))?stamp:(Number(old.updatedAt)||Number(c.updatedAt)||stamp);
+  c.updatedAt=(forceFresh||!old||JSON.stringify(a)!==JSON.stringify(b))?stamp:(Number(old.updatedAt)||Number(c.updatedAt)||stamp);
  });
  const snapshot=JSON.stringify(data);
- try{localStorage.setItem(KEY,snapshot);}catch(e){showToast('ذخیره‌سازی مرورگر در دسترس نیست؛ از بخش پشتیبان خروجی بگیر.');}
+ try{localStorage.setItem(KEY,snapshot);localStorage.setItem('lexirecall_data_updated_at_v1',String(stamp));}catch(e){showToast('ذخیره‌سازی مرورگر در دسترس نیست؛ از بخش پشتیبان خروجی بگیر.');}
  try{
   const req=indexedDB.open('LexiRecallDB',1);
   req.onupgradeneeded=()=>{if(!req.result.objectStoreNames.contains('state'))req.result.createObjectStore('state',{keyPath:'key'});};
@@ -163,61 +163,63 @@ async function signOut(){
 }
 function setSyncMessage(msg){const el=$('#syncState');if(el)el.textContent=msg;}
 function persistCloudSnapshot(){
- const snapshot=JSON.stringify(data);
- try{localStorage.setItem(KEY,snapshot);}catch(e){throw new Error('ذخیره اطلاعات دریافت‌شده در مرورگر ناموفق بود.');}
- try{const req=indexedDB.open('LexiRecallDB',1);req.onsuccess=()=>{const db=req.result;const tx=db.transaction('state','readwrite');tx.objectStore('state').put({key:'main',value:snapshot,updatedAt:now()});tx.oncomplete=()=>db.close();tx.onerror=()=>db.close();};}catch(e){}
+ const snapshot=JSON.stringify(data),stamp=now();
+ try{localStorage.setItem(KEY,snapshot);localStorage.setItem('lexirecall_data_updated_at_v1',String(stamp));}catch(e){throw new Error('ذخیره اطلاعات دریافت‌شده در مرورگر ناموفق بود.');}
+ try{const req=indexedDB.open('LexiRecallDB',1);req.onsuccess=()=>{const db=req.result;const tx=db.transaction('state','readwrite');tx.objectStore('state').put({key:'main',value:snapshot,updatedAt:stamp});tx.oncomplete=()=>db.close();tx.onerror=()=>db.close();};}catch(e){}
 }
 function hasLocalLibrary(){return !!(data.categories.length||data.cards.length||data.history.length);}
 async function syncCloud(manual=false){
  const sb=initSupabase();if(!sb||!cloudUser||cloudBusy)return;
  cloudBusy=true;setSyncMessage('در حال بررسی و ادغام اطلاعات ابری و محلی…');
  try{
-  const uid=cloudUser.id;
+  const userId=cloudUser.id;
   const [catsRes,cardsRes,logsRes,settingsRes,tombRes]=await Promise.all([
-   sb.from('lr_categories').select('*').eq('user_id',uid),
-   sb.from('lr_cards').select('*').eq('user_id',uid),
-   sb.from('lr_review_logs').select('*').eq('user_id',uid).order('reviewed_at',{ascending:true}).limit(10000),
-   sb.from('lr_user_settings').select('*').eq('user_id',uid).maybeSingle(),
-   sb.from('lr_tombstones').select('*').eq('user_id',uid)
+   sb.from('lr_categories').select('*').eq('user_id',userId),
+   sb.from('lr_cards').select('*').eq('user_id',userId),
+   sb.from('lr_review_logs').select('*').eq('user_id',userId).order('reviewed_at',{ascending:true}).limit(10000),
+   sb.from('lr_user_settings').select('*').eq('user_id',userId).maybeSingle(),
+   sb.from('lr_tombstones').select('*').eq('user_id',userId)
   ]);
   for(const r of [catsRes,cardsRes,logsRes,settingsRes,tombRes])if(r.error)throw r.error;
   const remoteCats=catsRes.data||[],remoteCards=cardsRes.data||[],remoteLogs=logsRes.data||[],remoteTombs=tombRes.data||[];
-  let pendingReplace=null;
-  try{pendingReplace=JSON.parse(localStorage.getItem('lexirecall_pending_cloud_replace_v1')||'null');}catch(e){}
-  const replaceScopes=Array.isArray(pendingReplace?.scopes)?pendingReplace.scopes.filter(x=>['cards','categories','settings','history'].includes(x)):[];
+  let pending=null;try{pending=JSON.parse(localStorage.getItem('lexirecall_pending_cloud_replace_v1')||'null');}catch(e){}
+  const replaceScopes=Array.isArray(pending?.scopes)?[...new Set(pending.scopes.filter(x=>['cards','categories','settings','history'].includes(x)))]:[];
   if(replaceScopes.length){
-   const confirmed=confirm(`در این دستگاه فایل با حالت «جایگزینی» وارد شده است. آیا می‌خواهی بخش‌های ${replaceScopes.join('، ')} در حساب ابری ${cloudUser.email||''} نیز با اطلاعات همین دستگاه جایگزین شوند؟ این کار اطلاعات قبلی همان بخش‌ها را در فضای ابری حذف می‌کند.`);
-   if(!confirmed){setSyncMessage('جایگزینی ابری لغو شد؛ اطلاعات محلی حفظ شده‌اند.');return;}
+   const ok=confirm(`در این دستگاه عملیات «جایگزینی» انجام شده است. آیا می‌خواهی بخش‌های ${replaceScopes.join('، ')} در حساب ابری ${cloudUser.email||''} نیز دقیقاً با اطلاعات فعلی این دستگاه هماهنگ شوند؟ مواردی که در این دستگاه وجود ندارند از فضای ابری حذف خواهند شد.`);
+   if(!ok){setSyncMessage('جایگزینی ابری لغو شد؛ اطلاعات محلی حفظ شده‌اند.');return;}
   }
-  const initKey='lexirecall_cloud_initialized_'+uid;
+  const initKey='lexirecall_cloud_initialized_'+userId;
   const firstSync=localStorage.getItem(initKey)!=='1';
   const remoteHasData=remoteCats.length>0||remoteCards.length>0||remoteLogs.length>0||!!settingsRes.data;
   const localHasData=hasLocalLibrary();
-
-  // On first connection, preserve a recoverable copy before any merge.
-  // Never replace the local library merely because the cloud already has data.
-  if(firstSync&&localHasData){
-   try{localStorage.setItem('lexirecall_premerge_backup_'+uid,JSON.stringify({savedAt:new Date().toISOString(),data:JSON.parse(JSON.stringify(data))}));}catch(e){}
-  }
-  if(firstSync&&!remoteHasData&&localHasData){
-   const choiceKey='lexirecall_first_sync_choice_'+uid;
+  if(firstSync&&localHasData){try{localStorage.setItem('lexirecall_premerge_backup_'+userId,JSON.stringify({savedAt:new Date().toISOString(),data:JSON.parse(JSON.stringify(data))}));}catch(e){}}
+  if(firstSync&&!remoteHasData&&localHasData&&!replaceScopes.length){
+   const choiceKey='lexirecall_first_sync_choice_'+userId;
    if(localStorage.getItem(choiceKey)==='deferred'&&!manual){setSyncMessage('حساب ابری خالی است؛ اطلاعات محلی حفظ شده. برای انتقال، همگام‌سازی دستی را بزن.');return;}
    const uploadLocal=confirm('حساب ابری هنوز خالی است، اما این دستگاه اطلاعات محلی دارد. آیا می‌خواهی این اطلاعات برای اولین بار به حساب منتقل شود؟');
    if(!uploadLocal){localStorage.setItem(choiceKey,'deferred');setSyncMessage('اطلاعات محلی حفظ شد و چیزی به ابر ارسال نشد.');return;}
    localStorage.removeItem(choiceKey);
   }
 
-  // Combine cloud and local deletion markers. A deletion marker wins over an
-  // older copy of the same record, but a genuinely newer recreation can return.
-  const tombMap=new Map();
-  let localTombs=[];
+  // Load deletion markers from both places.
+  const tombMap=new Map();let localTombs=[];
   try{localTombs=JSON.parse(localStorage.getItem('lexirecall_tombstones_v1')||'[]');}catch(e){}
   [...remoteTombs,...localTombs.map(t=>({kind:t.kind,record_id:t.id,deleted_at_ms:t.deletedAt}))].forEach(t=>{
    const k=t.kind+'|'+(t.record_id||t.id),stamp=Number(t.deleted_at_ms||t.deletedAt||0),old=tombMap.get(k);
    if(!old||stamp>old.deletedAt)tombMap.set(k,{kind:t.kind,id:t.record_id||t.id,deletedAt:stamp});
   });
-  // A confirmed JSON replace must also remove absent cloud records. Create
-  // tombstones first so another device cannot resurrect the removed records.
+
+  // A record explicitly re-imported/re-created after deletion clears its old tombstone.
+  for(const [key,t] of [...tombMap.entries()]){
+   let recreated=false;
+   if(t.kind==='card'){const c=data.cards.find(x=>x.id===t.id);recreated=!!c&&Number(c.updatedAt||0)>t.deletedAt;}
+   else if(t.kind==='category'){const c=data.categories.find(x=>x.id===t.id);recreated=!!c&&Number(c.updatedAt||0)>t.deletedAt;}
+   else if(t.kind==='subcategory'){const parent=data.categories.find(c=>c.subcategories.some(x=>x.id===t.id));const sub=parent?.subcategories.find(x=>x.id===t.id);recreated=!!sub&&Number(sub.updatedAt||parent.updatedAt||0)>t.deletedAt;}
+   else if(t.kind==='review'){recreated=data.history.some(h=>`${h.id}|${h.at}|${h.rating}`===t.id);}
+   if(recreated)tombMap.delete(key);
+  }
+
+  // For a confirmed replacement, the current local snapshot is authoritative for selected scopes.
   if(replaceScopes.includes('cards')){
    const localIds=new Set(data.cards.map(x=>x.id));
    for(const row of remoteCards)if(!localIds.has(row.id))tombMap.set('card|'+row.id,{kind:'card',id:row.id,deletedAt:now()});
@@ -231,6 +233,12 @@ async function syncCloud(manual=false){
     for(const sub of (payload.subcategories||[]))if(!localSubIds.has(sub.id))tombMap.set('subcategory|'+sub.id,{kind:'subcategory',id:sub.id,deletedAt:now()});
    }
   }
+  if(replaceScopes.includes('history')){
+   const localKeys=new Set(data.history.map(h=>`${h.id}|${h.at}|${h.rating}`));
+   for(const row of remoteLogs){const h=row.payload||{id:row.card_id,at:new Date(row.reviewed_at).getTime(),rating:row.rating};const k=`${h.id}|${h.at}|${h.rating}`;if(!localKeys.has(k))tombMap.set('review|'+k,{kind:'review',id:k,deletedAt:now()});}
+  }
+
+  // Apply remaining tombstones locally before merging remote records.
   for(const t of tombMap.values()){
    if(t.kind==='card')data.cards=data.cards.filter(x=>!(x.id===t.id&&Number(x.updatedAt||0)<=t.deletedAt));
    if(t.kind==='category')data.categories=data.categories.filter(x=>!(x.id===t.id&&Number(x.updatedAt||0)<=t.deletedAt));
@@ -238,8 +246,7 @@ async function syncCloud(manual=false){
    if(t.kind==='review')data.history=data.history.filter(h=>`${h.id}|${h.at}|${h.rating}`!==t.id);
   }
 
-  // Merge categories by stable ID and per-record update time. Keep local-only
-  // records; take the cloud version only when it is newer.
+  // Merge categories by ID; keep local-only categories and independent lessons from both devices.
   const catMap=new Map(data.categories.map(x=>[x.id,x]));
   if(!replaceScopes.includes('categories'))for(const row of remoteCats){
    const tomb=tombMap.get('category|'+row.id),remoteStamp=Math.max(Number(row.updated_at_ms)||0,Number(row.payload?.updatedAt)||0);
@@ -250,19 +257,17 @@ async function syncCloud(manual=false){
    if(!local){data.categories.push(incoming);catMap.set(row.id,incoming);}
    else{
     const localStamp=Number(local.updatedAt||0),remoteWins=remoteStamp>localStamp;
-    const winner=remoteWins?incoming:local,subMap=new Map();
-    for(const sub of (remoteWins?[...local.subcategories,...incoming.subcategories]:[...incoming.subcategories,...local.subcategories])){
+    const winner=remoteWins?incoming:local,other=remoteWins?local:incoming,subMap=new Map();
+    for(const sub of [...other.subcategories,...winner.subcategories]){
      if(tombMap.has('subcategory|'+sub.id))continue;
-     // When both devices edited different lessons under the same category,
-     // retain both. For the same lesson ID, the newer parent version wins.
-     if(!subMap.has(sub.id)||remoteWins)subMap.set(sub.id,sub);
+     const prev=subMap.get(sub.id);if(!prev||Number(sub.updatedAt||0)>Number(prev.updatedAt||0))subMap.set(sub.id,sub);
     }
     winner.subcategories=[...subMap.values()];winner.updatedAt=Math.max(localStamp,remoteStamp);
     const idx=data.categories.findIndex(x=>x.id===row.id);if(idx>=0)data.categories[idx]=winner;catMap.set(row.id,winner);
    }
   }
 
-  // Merge cards independently so edits on either device are not lost.
+  // Merge cards independently; local-only and cloud-only records both survive.
   const cardMap=new Map(data.cards.map(x=>[x.id,x]));
   if(!replaceScopes.includes('cards'))for(const row of remoteCards){
    const tomb=tombMap.get('card|'+row.id),remoteStamp=Math.max(Number(row.updated_at_ms)||0,Number(row.payload?.updatedAt)||0);
@@ -270,63 +275,72 @@ async function syncCloud(manual=false){
    const incoming=normalizeCard(row.payload||{});incoming.updatedAt=remoteStamp||incoming.updatedAt;
    const local=cardMap.get(row.id);
    if(!local){data.cards.push(incoming);cardMap.set(row.id,incoming);}
-   else if(remoteStamp>Number(local.updatedAt||0)){
-    const idx=data.cards.findIndex(x=>x.id===row.id);if(idx>=0)data.cards[idx]=incoming;cardMap.set(row.id,incoming);
-   }
+   else if(remoteStamp>Number(local.updatedAt||0)){const idx=data.cards.findIndex(x=>x.id===row.id);if(idx>=0)data.cards[idx]=incoming;cardMap.set(row.id,incoming);}
   }
 
-  // Review history is append-only and de-duplicated by its natural event key.
-  const logKeys=new Set(data.history.map(h=>h.id+'|'+h.at+'|'+h.rating));
-  if(replaceScopes.includes('history')){
-   for(const row of remoteLogs){const h=row.payload||{id:row.card_id,at:new Date(row.reviewed_at).getTime(),rating:row.rating};const k=h.id+'|'+h.at+'|'+h.rating;if(!logKeys.has(k))tombMap.set('review|'+k,{kind:'review',id:k,deletedAt:now()});}
-  }else{
-   for(const row of remoteLogs){
-    const h=row.payload||{id:row.card_id,at:new Date(row.reviewed_at).getTime(),rating:row.rating};
-    const k=h.id+'|'+h.at+'|'+h.rating;if(!tombMap.has('review|'+k)&&!logKeys.has(k)){data.history.push(h);logKeys.add(k);}
-   }
+  // Review history is append-only unless the user explicitly chose replacement.
+  const logKeys=new Set(data.history.map(h=>`${h.id}|${h.at}|${h.rating}`));
+  if(!replaceScopes.includes('history'))for(const row of remoteLogs){
+   const h=row.payload||{id:row.card_id,at:new Date(row.reviewed_at).getTime(),rating:row.rating};
+   const k=`${h.id}|${h.at}|${h.rating}`;if(!tombMap.has('review|'+k)&&!tombMap.has('card|'+h.id)&&!logKeys.has(k)){data.history.push(h);logKeys.add(k);}
   }
 
-  // Settings use their own timestamps; local changes are not blindly replaced.
-  const settingsKey='lexirecall_settings_updated_at_'+uid;
+  // Settings are merged by their own timestamp.
+  const settingsKey='lexirecall_settings_updated_at_'+userId;
   let localSettingsStamp=Number(localStorage.getItem(settingsKey)||localStorage.getItem('lexirecall_settings_updated_at')||0);
   const remoteSettingsStamp=settingsRes.data?.updated_at?new Date(settingsRes.data.updated_at).getTime():0;
-  if(!localSettingsStamp&&JSON.stringify(data.settings)!==JSON.stringify(defaultData().settings))localSettingsStamp=Date.now();
-  let chosenSettingsStamp=replaceScopes.includes('settings')?Date.now():Math.max(localSettingsStamp,remoteSettingsStamp);
-  if(!replaceScopes.includes('settings')&&settingsRes.data?.payload&&remoteSettingsStamp>localSettingsStamp){data.settings={...defaultData().settings,...settingsRes.data.payload};chosenSettingsStamp=remoteSettingsStamp;}
-  else if(!settingsRes.data&& !localSettingsStamp)chosenSettingsStamp=Date.now();
+  if(!localSettingsStamp&&JSON.stringify(data.settings)!==JSON.stringify(defaultData().settings))localSettingsStamp=now();
+  let chosenSettingsStamp=replaceScopes.includes('settings')?now():Math.max(localSettingsStamp,remoteSettingsStamp);
+  if(!replaceScopes.includes('settings')&&settingsRes.data?.payload&&remoteSettingsStamp>localSettingsStamp)data.settings={...defaultData().settings,...settingsRes.data.payload};
+  else if(!settingsRes.data&&!localSettingsStamp)chosenSettingsStamp=now();
   try{localStorage.setItem(settingsKey,String(chosenSettingsStamp));localStorage.setItem('lexirecall_settings_updated_at',String(chosenSettingsStamp));}catch(e){}
 
   localStorage.setItem('lexirecall_tombstones_v1',JSON.stringify([...tombMap.values()]));
-  suppressSettingsStamp=true;
-  try{save();}finally{suppressSettingsStamp=false;}
+  suppressSettingsStamp=true;try{save();}finally{suppressSettingsStamp=false;}
   render();
 
-  setSyncMessage('در حال ارسال نسخه ادغام‌شده…');
-  const catRows=data.categories.map(c=>({user_id:uid,id:c.id,payload:c,updated_at_ms:Number(c.updatedAt)||Date.now()}));
-  const cardRows=data.cards.map(c=>({user_id:uid,id:c.id,payload:c,updated_at_ms:Number(c.updatedAt)||Date.now()}));
-  const tombRows=[...tombMap.values()].map(t=>({user_id:uid,kind:t.kind,record_id:t.id,deleted_at_ms:t.deletedAt}));
-  if(tombRows.length){const tr=await sb.from('lr_tombstones').upsert(tombRows,{onConflict:'user_id,kind,record_id'});if(tr.error)throw tr.error;}
-  if(replaceScopes.includes('categories')){const d=await sb.from('lr_categories').delete().eq('user_id',uid);if(d.error)throw d.error;}
-  if(replaceScopes.includes('cards')){const d=await sb.from('lr_cards').delete().eq('user_id',uid);if(d.error)throw d.error;}
-  if(replaceScopes.includes('history')){const d=await sb.from('lr_review_logs').delete().eq('user_id',uid);if(d.error)throw d.error;}
+  // Upsert current records BEFORE deleting stale cloud records. If an upsert fails,
+  // the old cloud copy remains intact and the pending replace marker is retained.
+  setSyncMessage('در حال ذخیره نسخه ادغام‌شده در فضای ابری…');
+  const catRows=data.categories.map(c=>({user_id:userId,id:c.id,payload:c,updated_at_ms:Number(c.updatedAt)||now()}));
+  const cardRows=data.cards.map(c=>({user_id:userId,id:c.id,payload:c,updated_at_ms:Number(c.updatedAt)||now()}));
   if(catRows.length){const r=await sb.from('lr_categories').upsert(catRows,{onConflict:'user_id,id'});if(r.error)throw r.error;}
   if(cardRows.length){const r=await sb.from('lr_cards').upsert(cardRows,{onConflict:'user_id,id'});if(r.error)throw r.error;}
-  const logRows=data.history.slice(-10000).map(h=>({user_id:uid,card_id:String(h.id),reviewed_at:new Date(h.at).toISOString(),rating:String(h.rating),payload:h}));
+  const logRows=data.history.slice(-10000).map(h=>({user_id:userId,card_id:String(h.id),reviewed_at:new Date(h.at).toISOString(),rating:String(h.rating),payload:h}));
   if(logRows.length){const r=await sb.from('lr_review_logs').upsert(logRows,{onConflict:'user_id,card_id,reviewed_at,rating',ignoreDuplicates:true});if(r.error)throw r.error;}
-  const settingsPayload={user_id:uid,payload:data.settings,updated_at:new Date(chosenSettingsStamp||Date.now()).toISOString()};
+  const settingsPayload={user_id:userId,payload:data.settings,updated_at:new Date(chosenSettingsStamp||now()).toISOString()};
   const sr=await sb.from('lr_user_settings').upsert(settingsPayload,{onConflict:'user_id'});if(sr.error)throw sr.error;
+
+  // Delete cloud rows that were explicitly deleted or are absent from a confirmed replacement.
+  const cardDeleteIds=new Set([...tombMap.values()].filter(t=>t.kind==='card').map(t=>t.id));
+  if(replaceScopes.includes('cards'))for(const row of remoteCards)if(!data.cards.some(c=>c.id===row.id))cardDeleteIds.add(row.id);
+  if(cardDeleteIds.size){const r=await sb.from('lr_cards').delete().eq('user_id',userId).in('id',[...cardDeleteIds]);if(r.error)throw r.error;}
+  const catDeleteIds=new Set([...tombMap.values()].filter(t=>t.kind==='category').map(t=>t.id));
+  if(replaceScopes.includes('categories'))for(const row of remoteCats)if(!data.categories.some(c=>c.id===row.id))catDeleteIds.add(row.id);
+  if(catDeleteIds.size){const r=await sb.from('lr_categories').delete().eq('user_id',userId).in('id',[...catDeleteIds]);if(r.error)throw r.error;}
+  {
+   const keep=new Set(data.history.map(h=>`${h.id}|${h.at}|${h.rating}`));
+   for(const row of remoteLogs){
+    const h=row.payload||{id:row.card_id,at:new Date(row.reviewed_at).getTime(),rating:row.rating};
+    const k=`${h.id}|${h.at}|${h.rating}`;
+    const shouldDelete=cardDeleteIds.has(String(row.card_id))||tombMap.has('review|'+k)||(replaceScopes.includes('history')&&!keep.has(k));
+    if(shouldDelete){const r=await sb.from('lr_review_logs').delete().eq('user_id',userId).eq('card_id',row.card_id).eq('reviewed_at',row.reviewed_at).eq('rating',row.rating);if(r.error)throw r.error;}
+   }
+  }
+  // Persist tombstones after successful data writes/deletes.
+  const tombRows=[...tombMap.values()].map(t=>({user_id:userId,kind:t.kind,record_id:t.id,deleted_at_ms:t.deletedAt}));
+  if(tombRows.length){const tr=await sb.from('lr_tombstones').upsert(tombRows,{onConflict:'user_id,kind,record_id'});if(tr.error)throw tr.error;}
   if(replaceScopes.length)localStorage.removeItem('lexirecall_pending_cloud_replace_v1');
   localStorage.setItem(initKey,'1');
-  setSyncMessage('ادغام و همگام‌سازی انجام شد · '+new Date().toLocaleTimeString('fa-IR'));
-  showToast('اطلاعات محلی و ابری با موفقیت ادغام شدند.');
+  setSyncMessage('همگام‌سازی انجام شد · '+new Date().toLocaleTimeString('fa-IR'));
+  showToast('اطلاعات محلی و ابری همگام شدند؛ موارد حذف‌شده نیز به دستگاه‌های دیگر منتقل شدند.');
  }catch(err){
   console.error(err);setSyncMessage('خطا: '+(err.message||'ارتباط ناموفق'));
-  showToast('همگام‌سازی کامل نشد. نسخه محلی و پشتیبان پیش از ادغام حفظ شده‌اند.');
+  showToast('همگام‌سازی کامل نشد. اطلاعات محلی حفظ شده‌اند؛ خطای نمایش‌داده‌شده را بررسی کن.');
  }finally{cloudBusy=false;}
 }
 function recordTombstone(kind,id){
- // Soft-delete queue is local and uploaded on the next sync; no immediate cloud delete.
- try{const key='lexirecall_tombstones_v1',arr=JSON.parse(localStorage.getItem(key)||'[]');arr.push({kind,id,deletedAt:Date.now()});localStorage.setItem(key,JSON.stringify(arr));}catch(e){}
+ try{const key='lexirecall_tombstones_v1',arr=JSON.parse(localStorage.getItem(key)||'[]'),stamp=now(),idx=arr.findIndex(t=>t.kind===kind&&t.id===id);if(idx>=0)arr[idx].deletedAt=stamp;else arr.push({kind,id,deletedAt:stamp});localStorage.setItem(key,JSON.stringify(arr));}catch(e){showToast('ثبت نشانگر حذف ناموفق بود؛ قبل از همگام‌سازی خروجی پشتیبان بگیر.');}
 }
 
 function navRender(){const items=[['dashboard','نمای کلی'],['categories','مدیریت دسته‌ها'],['practice','انتخاب تمرین'],['review','مرور'],['cards','کتابخانه واژگان'],['add','افزودن واژه'],['backup','پشتیبان و تنظیمات'],['account','حساب و همگام‌سازی']];$('#nav').innerHTML=items.map(([id,label])=>`<button data-tab="${id}" class="${tab===id?'active':''}">${label}${id==='review'?` <span class="chip">${dueCards().length}</span>`:''}</button>`).join('');}
@@ -391,15 +405,51 @@ try{
 }
 }
 function editCard(id){editId=id;tab='add';render();window.scrollTo({top:0,behavior:'smooth'});}
-function delCard(id){const c=data.cards.find(x=>x.id===id);if(c&&confirm(`کارت «${c.word}» حذف شود؟`)){recordTombstone('card',id);data.cards=data.cards.filter(x=>x.id!==id);data.history=data.history.filter(h=>h.id!==id);if(reviewId===id)reviewId=null;save();render();showToast('کارت حذف شد.');}}
+function delCard(id){const c=data.cards.find(x=>x.id===id);if(c&&confirm(`کارت «${c.word}» حذف شود؟`)){recordTombstone('card',id);data.history.filter(h=>h.id===id).forEach(h=>recordTombstone('review',`${h.id}|${h.at}|${h.rating}`));data.cards=data.cards.filter(x=>x.id!==id);data.history=data.history.filter(h=>h.id!==id);if(reviewId===id)reviewId=null;save();render();showToast('کارت حذف شد.');}}
 function download(name,blob){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 function exportJSON(){const payload={app:'LexiRecall',version:2,exportedAt:new Date().toISOString(),categories:data.categories,cards:data.cards,history:data.history,settings:data.settings};download(`lexirecall-backup-${localDay().replaceAll('-','')}.json`,new Blob([JSON.stringify(payload,null,2)],{type:'application/json;charset=utf-8'}));showToast('فایل پشتیبان JSON آماده شد.');}
 function csvCell(x){return '"'+String(x??'').replaceAll('"','""')+'"';}
 function exportCSV(){const fields=['word','meaning','phonetic','pos','definition','example','translation','collocations','notes','tags'];const rows=[fields.map(csvCell).join(','),...data.cards.map(c=>fields.map(k=>csvCell(c[k])).join(','))];download('lexirecall-cards.csv',new Blob(['\ufeff'+rows.join('\r\n')],{type:'text/csv;charset=utf-8'}));showToast('خروجی CSV آماده شد.');}
-function readImport(file,mode,target=null){const reader=new FileReader();reader.onload=()=>{try{const parsed=JSON.parse(reader.result);const incoming=Array.isArray(parsed)?parsed:parsed.cards;if(!Array.isArray(incoming))throw new Error('no cards');const clean=incoming.filter(c=>c&&String(c.word||'').trim()).map(c=>{const card=normalizeCard(c);if(target){card.categoryId=target.categoryId;card.subcategoryId=target.subcategoryId;card.id=uid();card.createdAt=now();card.due=now();card.interval=0;card.reps=0;card.lastReviewed=0;}return card;});const effectiveMode=target?'merge':mode;if(effectiveMode==='replace'){if(!confirm(`جایگزینی کامل انجام شود؟ ${clean.length} کارت وارد و ${data.cards.length} کارت فعلی حذف می‌شود.`))return;data.cards=clean;}else{const words=new Set(data.cards.map(c=>c.word.trim().toLowerCase()));let n=0;for(const c of clean){if(!words.has(c.word.trim().toLowerCase())){data.cards.push({...c,id:uid(),createdAt:now()});words.add(c.word.trim().toLowerCase());n++;}}if(target)showToast(`${n} کارت به «${subcategoryById(categoryById(target.categoryId),target.subcategoryId)?.name||'درس انتخاب‌شده'}» اضافه شد؛ واژه‌های تکراری نادیده گرفته شدند.`);else showToast(`${n} کارت جدید اضافه شد؛ واژه‌های تکراری نادیده گرفته شدند.`);}if(!target&&Array.isArray(parsed.categories)){if(mode==='replace')data.categories=parsed.categories.map(normalizeCategory);else{for(const incomingCat of parsed.categories.map(normalizeCategory)){let existing=data.categories.find(x=>x.id===incomingCat.id);if(!existing){existing=data.categories.find(x=>x.name.toLowerCase()===incomingCat.name.toLowerCase());if(!existing)data.categories.push(incomingCat);else{for(const sub of incomingCat.subcategories)if(!existing.subcategories.some(y=>y.id===sub.id||y.name.toLowerCase()===sub.name.toLowerCase()))existing.subcategories.push(sub);}}else{for(const sub of incomingCat.subcategories)if(!existing.subcategories.some(y=>y.id===sub.id))existing.subcategories.push(sub);}}}}if(!target&&parsed.settings&&mode==='replace')data.settings={dailyGoal:Number(parsed.settings.dailyGoal)||10,reviewDirection:parsed.settings.reviewDirection==='en-fa'?'en-fa':'fa-en'};if(!target&&parsed.history&&mode==='replace'&&Array.isArray(parsed.history))data.history=parsed.history;save();if(effectiveMode==='replace'&&!target){const scopes=['cards'];if(Array.isArray(parsed.categories))scopes.push('categories');if(parsed.settings)scopes.push('settings');if(Array.isArray(parsed.history))scopes.push('history');try{localStorage.setItem('lexirecall_pending_cloud_replace_v1',JSON.stringify({scopes:[...new Set(scopes)],createdAt:Date.now()}));}catch(e){showToast('نشان‌گذاری جایگزینی ابری ذخیره نشد؛ قبل از همگام‌سازی دوباره خروجی پشتیبان بگیر.');}}tab=target?'categories':'cards';searchTerm='';render();if(mode==='replace'&&!target)showToast(`${clean.length} کارت وارد شد؛ جایگزینی ابری در همگام‌سازی بعدی اعمال می‌شود.`);}catch(e){showToast('فایل قابل خواندن نیست یا ساختار JSON آن معتبر نیست.');}};reader.onerror=()=>showToast('خواندن فایل ناموفق بود.');reader.readAsText(file);}
+function readImport(file,mode,target=null){
+ const reader=new FileReader();reader.onload=()=>{
+  try{
+   const parsed=JSON.parse(reader.result),incoming=Array.isArray(parsed)?parsed:parsed.cards;
+   if(!Array.isArray(incoming))throw new Error('no cards');
+   const stamp=now(),effectiveMode=target?'merge':mode;
+   const clean=incoming.filter(c=>c&&String(c.word||'').trim()).map(c=>{
+    const card=normalizeCard(c);
+    if(target){card.categoryId=target.categoryId;card.subcategoryId=target.subcategoryId;card.id=uid();card.createdAt=stamp;card.due=stamp;card.interval=0;card.reps=0;card.lastReviewed=0;card.updatedAt=stamp;}
+    else if(effectiveMode==='replace')card.updatedAt=stamp;
+    return card;
+   });
+   if(effectiveMode==='replace'&&!confirm(`جایگزینی کامل انجام شود؟ ${clean.length} کارت وارد و ${data.cards.length} کارت فعلی این دستگاه حذف می‌شود.`))return;
+   if(effectiveMode==='replace')data.cards=clean;
+   else{
+    const words=new Set(data.cards.map(c=>c.word.trim().toLowerCase()));let n=0;
+    for(const c of clean)if(!words.has(c.word.trim().toLowerCase())){data.cards.push({...c,id:uid(),createdAt:stamp,updatedAt:stamp});words.add(c.word.trim().toLowerCase());n++;}
+    showToast(target?`${n} کارت به درس انتخاب‌شده اضافه شد.`:`${n} کارت جدید اضافه شد؛ واژه‌های تکراری نادیده گرفته شدند.`);
+   }
+   if(!target&&Array.isArray(parsed.categories)){
+    if(effectiveMode==='replace')data.categories=parsed.categories.map(c=>{const cat=normalizeCategory(c);cat.updatedAt=stamp;cat.subcategories=cat.subcategories.map(sub=>({...sub,updatedAt:stamp}));return cat;});
+    else for(const rawCat of parsed.categories){const incomingCat=normalizeCategory(rawCat);let existing=data.categories.find(x=>x.id===incomingCat.id)||data.categories.find(x=>x.name.toLowerCase()===incomingCat.name.toLowerCase());if(!existing)data.categories.push(incomingCat);else{for(const sub of incomingCat.subcategories)if(!existing.subcategories.some(y=>y.id===sub.id||y.name.toLowerCase()===sub.name.toLowerCase()))existing.subcategories.push(sub);existing.updatedAt=stamp;}}
+   }
+   if(!target&&parsed.settings&&effectiveMode==='replace')data.settings={dailyGoal:Number(parsed.settings.dailyGoal)||10,reviewDirection:parsed.settings.reviewDirection==='en-fa'?'en-fa':'fa-en'};
+   if(!target&&Array.isArray(parsed.history)&&effectiveMode==='replace')data.history=parsed.history;
+   save(effectiveMode==='replace'&&!target);
+   if(effectiveMode==='replace'&&!target){
+    const scopes=['cards'];if(Array.isArray(parsed.categories))scopes.push('categories');if(parsed.settings)scopes.push('settings');if(Array.isArray(parsed.history))scopes.push('history');
+    try{localStorage.setItem('lexirecall_pending_cloud_replace_v1',JSON.stringify({scopes,createdAt:stamp,source:'json-import'}));}
+    catch(e){showToast('ثبت جایگزینی ابری ناموفق بود؛ فعلاً همگام‌سازی نکن و خروجی پشتیبان بگیر.');}
+   }
+   tab=target?'categories':'cards';searchTerm='';render();
+   if(effectiveMode==='replace'&&!target)showToast(`${clean.length} کارت وارد شد. برای حذف موارد قبلی از فضای ابری، همگام‌سازی را اجرا کن و تأیید جایگزینی را بزن.`);
+  }catch(e){console.error(e);showToast('فایل قابل خواندن نیست یا ساختار JSON آن معتبر نیست.');}
+ };
+ reader.onerror=()=>showToast('خواندن فایل ناموفق بود.');reader.readAsText(file);
+}
 $('#view').addEventListener('submit',e=>{if(e.target.id==='authForm'){e.preventDefault();authSubmit(false);}});
 $('#nav').addEventListener('click',e=>{const b=e.target.closest('[data-tab]');if(b)go(b.dataset.tab);});
-$('#view').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const act=b.dataset.action;if(act){switch(act){case'mode-flashcard':activePracticeMode='flashcard';revealed=false;render();break;case'mode-cloze':activePracticeMode='cloze';revealed=false;render();break;case'mode-sentence':activePracticeMode='sentence';revealed=false;render();break;case'signup':authSubmit(true);break;case'signout':signOut();break;case'sync-now':syncCloud(true);break;case'goto-account':go('account');break;case'goto-review':reviewId=null;forceReview=false;revealed=false;typedAnswer='';activePracticeIds=null;practiceQueueIds=null;go('review');break;case'goto-practice':go('practice');break;case'goto-categories':go('categories');break;case'select-all-practice':selectedPracticeIds=data.categories.flatMap(x=>x.subcategories.map(y=>y.id));render();break;case'clear-practice':selectedPracticeIds=[];render();break;case'select-category-practice':{const cat=categoryById(b.dataset.id);if(cat){selectedPracticeIds=[...new Set([...selectedPracticeIds,...cat.subcategories.map(x=>x.id)])];render();}break;}case'start-selected-practice':{const chosen=data.cards.filter(c=>selectedPracticeIds.includes(c.subcategoryId));const rank={High:0,Medium:1,Low:2};chosen.sort((a,b)=>(rank[categoryById(a.categoryId)?.priority]??1)-(rank[categoryById(b.categoryId)?.priority]??1));practiceQueueIds=chosen.map(c=>c.id);activePracticeIds=[...selectedPracticeIds];reviewId=null;forceReview=false;revealed=false;typedAnswer='';go('review');break;}case'start-all-practice':practiceQueueIds=data.cards.map(c=>c.id);activePracticeIds=null;reviewId=null;forceReview=false;revealed=false;typedAnswer='';go('review');break;case'import-into-subcategory':{const cat=categoryById(b.dataset.id),sub=subcategoryById(cat,b.dataset.subid);if(cat&&sub){importTarget={categoryId:cat.id,subcategoryId:sub.id};importMode='merge';$('#importFile').click();}break;}case'rename-category':{const cat=categoryById(b.dataset.id);if(cat){const v=prompt('نام جدید دسته:',cat.name);if(v&&v.trim()){cat.name=v.trim();save();render();}}break;}case'priority-category':{const cat=categoryById(b.dataset.id);if(cat){const v=prompt('اولویت: High / Medium / Low',cat.priority);if(['High','Medium','Low'].includes(v)){cat.priority=v;save();render();}}break;}case'delete-category':{const cat=categoryById(b.dataset.id);if(cat&&confirm(`دسته «${cat.name}» حذف شود؟ کارت‌هایش بدون دسته باقی می‌مانند.`)){recordTombstone('category',cat.id);data.cards.forEach(c=>{if(c.categoryId===cat.id){c.categoryId='';c.subcategoryId='';}});data.categories=data.categories.filter(x=>x.id!==cat.id);save();render();}break;}case'rename-subcategory':{const cat=categoryById(b.dataset.id),sub=subcategoryById(cat,b.dataset.subid);if(sub){const v=prompt('نام جدید درس:',sub.name);if(v&&v.trim()){sub.name=v.trim();save();render();}}break;}case'delete-subcategory':{const cat=categoryById(b.dataset.id),sub=subcategoryById(cat,b.dataset.subid);if(sub&&confirm(`درس «${sub.name}» حذف شود؟ کارت‌های آن بدون دسته باقی می‌مانند.`)){recordTombstone('subcategory',sub.id);data.cards.forEach(c=>{if(c.subcategoryId===sub.id){c.categoryId='';c.subcategoryId='';}});cat.subcategories=cat.subcategories.filter(x=>x.id!==sub.id);selectedPracticeIds=selectedPracticeIds.filter(x=>x!==sub.id);save();render();}break;}case'goto-add':editId=null;go('add');break;case'goto-cards':go('cards');break;case'goto-backup':go('backup');break;case'reveal':revealed=true;render();break;case'edit':editCard(b.dataset.id);break;case'cancel-edit':editId=null;go('cards');break;case'clear-form':$('#cardForm')?.reset();break;case'insert-sample':$('#bulkText').value='petrified | وحشت‌زده | I was petrified of speaking in public. | از صحبت در جمع وحشت داشتم.\ndown-to-earth | خاکی و واقع‌بین | She is very down-to-earth. | او خیلی خاکی و واقع‌بین است.\npeople person | فرد اجتماعی و مردم‌دار | He is a real people person. | او واقعاً فردی اجتماعی و مردم‌دار است.';break;case'review-one':reviewId=b.dataset.id;forceReview=true;revealed=false;typedAnswer='';go('review');break;case'delete':delCard(b.dataset.id);break;case'export-json':exportJSON();break;case'export-csv':exportCSV();break;case'import-merge':importMode='merge';$('#importFile').click();break;case'import-replace':importMode='replace';$('#importFile').click();break;case'delete-all':if(confirm('همه کارت‌ها و سابقه مرور برای همیشه از همین مرورگر حذف شود؟ قبل از ادامه، نسخه پشتیبان بگیر.')){data=defaultData();save();reviewId=null;go('dashboard');showToast('همه داده‌های محلی حذف شدند.');}break;}return;}if(b.dataset.grade)grade(reviewId,b.dataset.grade);});
+$('#view').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const act=b.dataset.action;if(act){switch(act){case'mode-flashcard':activePracticeMode='flashcard';revealed=false;render();break;case'mode-cloze':activePracticeMode='cloze';revealed=false;render();break;case'mode-sentence':activePracticeMode='sentence';revealed=false;render();break;case'signup':authSubmit(true);break;case'signout':signOut();break;case'sync-now':syncCloud(true);break;case'goto-account':go('account');break;case'goto-review':reviewId=null;forceReview=false;revealed=false;typedAnswer='';activePracticeIds=null;practiceQueueIds=null;go('review');break;case'goto-practice':go('practice');break;case'goto-categories':go('categories');break;case'select-all-practice':selectedPracticeIds=data.categories.flatMap(x=>x.subcategories.map(y=>y.id));render();break;case'clear-practice':selectedPracticeIds=[];render();break;case'select-category-practice':{const cat=categoryById(b.dataset.id);if(cat){selectedPracticeIds=[...new Set([...selectedPracticeIds,...cat.subcategories.map(x=>x.id)])];render();}break;}case'start-selected-practice':{const chosen=data.cards.filter(c=>selectedPracticeIds.includes(c.subcategoryId));const rank={High:0,Medium:1,Low:2};chosen.sort((a,b)=>(rank[categoryById(a.categoryId)?.priority]??1)-(rank[categoryById(b.categoryId)?.priority]??1));practiceQueueIds=chosen.map(c=>c.id);activePracticeIds=[...selectedPracticeIds];reviewId=null;forceReview=false;revealed=false;typedAnswer='';go('review');break;}case'start-all-practice':practiceQueueIds=data.cards.map(c=>c.id);activePracticeIds=null;reviewId=null;forceReview=false;revealed=false;typedAnswer='';go('review');break;case'import-into-subcategory':{const cat=categoryById(b.dataset.id),sub=subcategoryById(cat,b.dataset.subid);if(cat&&sub){importTarget={categoryId:cat.id,subcategoryId:sub.id};importMode='merge';$('#importFile').click();}break;}case'rename-category':{const cat=categoryById(b.dataset.id);if(cat){const v=prompt('نام جدید دسته:',cat.name);if(v&&v.trim()){cat.name=v.trim();save();render();}}break;}case'priority-category':{const cat=categoryById(b.dataset.id);if(cat){const v=prompt('اولویت: High / Medium / Low',cat.priority);if(['High','Medium','Low'].includes(v)){cat.priority=v;save();render();}}break;}case'delete-category':{const cat=categoryById(b.dataset.id);if(cat&&confirm(`دسته «${cat.name}» حذف شود؟ کارت‌هایش بدون دسته باقی می‌مانند.`)){recordTombstone('category',cat.id);data.cards.forEach(c=>{if(c.categoryId===cat.id){c.categoryId='';c.subcategoryId='';}});data.categories=data.categories.filter(x=>x.id!==cat.id);save();render();}break;}case'rename-subcategory':{const cat=categoryById(b.dataset.id),sub=subcategoryById(cat,b.dataset.subid);if(sub){const v=prompt('نام جدید درس:',sub.name);if(v&&v.trim()){sub.name=v.trim();save();render();}}break;}case'delete-subcategory':{const cat=categoryById(b.dataset.id),sub=subcategoryById(cat,b.dataset.subid);if(sub&&confirm(`درس «${sub.name}» حذف شود؟ کارت‌های آن بدون دسته باقی می‌مانند.`)){recordTombstone('subcategory',sub.id);data.cards.forEach(c=>{if(c.subcategoryId===sub.id){c.categoryId='';c.subcategoryId='';}});cat.subcategories=cat.subcategories.filter(x=>x.id!==sub.id);selectedPracticeIds=selectedPracticeIds.filter(x=>x!==sub.id);save();render();}break;}case'goto-add':editId=null;go('add');break;case'goto-cards':go('cards');break;case'goto-backup':go('backup');break;case'reveal':revealed=true;render();break;case'edit':editCard(b.dataset.id);break;case'cancel-edit':editId=null;go('cards');break;case'clear-form':$('#cardForm')?.reset();break;case'insert-sample':$('#bulkText').value='petrified | وحشت‌زده | I was petrified of speaking in public. | از صحبت در جمع وحشت داشتم.\ndown-to-earth | خاکی و واقع‌بین | She is very down-to-earth. | او خیلی خاکی و واقع‌بین است.\npeople person | فرد اجتماعی و مردم‌دار | He is a real people person. | او واقعاً فردی اجتماعی و مردم‌دار است.';break;case'review-one':reviewId=b.dataset.id;forceReview=true;revealed=false;typedAnswer='';go('review');break;case'delete':delCard(b.dataset.id);break;case'export-json':exportJSON();break;case'export-csv':exportCSV();break;case'import-merge':importMode='merge';$('#importFile').click();break;case'import-replace':importMode='replace';$('#importFile').click();break;case'delete-all':if(confirm('همه کارت‌ها، دسته‌ها و سابقه مرور از این دستگاه حذف شوند؟ برای حذف آن‌ها از حساب ابری نیز باید بعداً همگام‌سازی را تأیید کنی. ابتدا نسخه پشتیبان بگیر.')){const stamp=now();data.cards.forEach(c=>recordTombstone('card',c.id));data.categories.forEach(c=>{recordTombstone('category',c.id);c.subcategories.forEach(sub=>recordTombstone('subcategory',sub.id));});data.history.forEach(h=>recordTombstone('review',`${h.id}|${h.at}|${h.rating}`));data=defaultData();save();localStorage.setItem('lexirecall_pending_cloud_replace_v1',JSON.stringify({scopes:['cards','categories','history'],createdAt:stamp,source:'delete-all'}));reviewId=null;go('dashboard');showToast('اطلاعات محلی حذف شدند؛ برای اعمال حذف در فضای ابری، همگام‌سازی را اجرا و تأیید کن.');}break;}return;}if(b.dataset.grade)grade(reviewId,b.dataset.grade);});
 $('#view').addEventListener('submit',e=>{if(e.target.id==='categoryForm'){e.preventDefault();const name=$('#categoryName').value.trim();if(!name)return;if(data.categories.some(x=>x.name.toLowerCase()===name.toLowerCase())){showToast('این دسته قبلاً وجود دارد.');return;}data.categories.push(normalizeCategory({name,priority:$('#categoryPriority').value,subcategories:[]}));save();render();showToast('دسته اصلی ساخته شد.');return;}if(e.target.classList.contains('subcategory-form')){e.preventDefault();const cat=categoryById(e.target.dataset.category),name=e.target.elements.subcategoryName.value.trim();if(!cat||!name)return;if(cat.subcategories.some(x=>x.name.toLowerCase()===name.toLowerCase())){showToast('این درس قبلاً وجود دارد.');return;}cat.subcategories.push({id:uid(),name});save();render();showToast('درس اضافه شد.');return;}if(e.target.id==='cardForm'){e.preventDefault();const f=new FormData(e.target),obj={};for(const k of ['word','meaning','phonetic','pos','definition','example','translation','collocations','notes','tags','categoryId','subcategoryId'])obj[k]=String(f.get(k)||'').trim();const selectedCat=categoryById(obj.categoryId);if(!obj.word||!obj.meaning){showToast('واژه و معنی فارسی لازم هستند.');return;}if(!selectedCat||!subcategoryById(selectedCat,obj.subcategoryId)){showToast('برای هر کارت یک دسته و درس انتخاب کن.');return;}if(editId){const old=data.cards.find(c=>c.id===editId);if(old){Object.assign(old,obj);save();showToast('تغییرات ذخیره شد.');}editId=null;tab='cards';render();}else{data.cards.push(makeCard(obj));save();e.target.reset();showToast('فلش‌کارت اضافه شد.');render();}return;}if(e.target.id==='bulkForm'){e.preventDefault();const raw=$('#bulkText').value.trim();const bulkCat=categoryById($('#bulkCategoryId').value),bulkSub=subcategoryById(bulkCat,$('#bulkSubcategoryId').value);if(!bulkCat||!bulkSub){showToast('برای فهرست، دسته و درس را انتخاب کن.');return;}if(!raw){showToast('ابتدا فهرست واژگان را وارد کن.');return;}const lines=raw.split(/\r?\n/).filter(x=>x.trim());const made=[];for(const line of lines){const parts=line.split('|').map(x=>x.trim());if(!parts[0]||!parts[1])continue;made.push(makeCard({word:parts[0],meaning:parts[1],example:parts[2]||'',translation:parts[3]||'',categoryId:bulkCat.id,subcategoryId:bulkSub.id}));}if(!made.length){showToast('هیچ خط معتبری پیدا نشد؛ هر خط باید حداقل واژه و معنی داشته باشد.');return;}const existing=new Set(data.cards.map(c=>c.word.trim().toLowerCase()));const fresh=[];for(const c of made){const k=c.word.trim().toLowerCase();if(!existing.has(k)){fresh.push(c);existing.add(k);}}data.cards.push(...fresh);save();$('#bulkText').value='';render();showToast(`${fresh.length} کارت اضافه شد؛ ${made.length-fresh.length} مورد تکراری نادیده گرفته شد.`);}});
 $('#view').addEventListener('input',e=>{if(e.target.id==='searchTerm'){const v=e.target.value;const start=e.target.selectionStart;searchTerm=v;const pos=start;render();const el=$('#searchTerm');el.focus();el.setSelectionRange(pos,pos);}if(e.target.id==='typedAnswer')typedAnswer=e.target.value;});
 $('#view').addEventListener('change',e=>{if(e.target.matches('[data-practice-id]')){const id=e.target.dataset.practiceId;if(e.target.checked){if(!selectedPracticeIds.includes(id))selectedPracticeIds.push(id);}else selectedPracticeIds=selectedPracticeIds.filter(x=>x!==id);render();return;}if(e.target.id==='categoryId'||e.target.id==='bulkCategoryId'){const cat=categoryById(e.target.value),targetId=e.target.id==='categoryId'?'subcategoryId':'bulkSubcategoryId',sel=$('#'+targetId);if(sel)sel.innerHTML='<option value="">انتخاب درس</option>'+(cat?cat.subcategories.map(x=>`<option value="${esc(x.id)}">${esc(x.name)}</option>`).join(''):'');return;}if(e.target.id==='reviewDirection'){data.settings.reviewDirection=e.target.value;save();render();}if(e.target.id==='dailyGoal'){data.settings.dailyGoal=Number(e.target.value)||10;save();render();showToast('هدف روزانه ذخیره شد.');}if(e.target.id==='settingDirection'){data.settings.reviewDirection=e.target.value;save();render();showToast('جهت مرور ذخیره شد.');}});
@@ -409,9 +459,12 @@ document.addEventListener('keydown',e=>{if(['INPUT','TEXTAREA','SELECT'].include
  try{
   if('indexedDB' in window){
    const db=await new Promise((resolve,reject)=>{const q=indexedDB.open('LexiRecallDB',1);q.onupgradeneeded=()=>{if(!q.result.objectStoreNames.contains('state'))q.result.createObjectStore('state',{keyPath:'key'});};q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);});
-   const saved=await new Promise((resolve,reject)=>{const q=db.transaction('state','readonly').objectStore('state').get('main');q.onsuccess=()=>resolve(q.result?.value||null);q.onerror=()=>reject(q.error);});
-   if(saved){const d=JSON.parse(saved);if(d&&Array.isArray(d.cards)){data={...data,...d,categories:(d.categories||[]).map(normalizeCategory),cards:d.cards.map(normalizeCard),history:d.history||[],settings:d.settings||data.settings};}}
-   else{const tx=db.transaction('state','readwrite');tx.objectStore('state').put({key:'main',value:JSON.stringify(data),updatedAt:now()});}
+   const saved=await new Promise((resolve,reject)=>{const q=db.transaction('state','readonly').objectStore('state').get('main');q.onsuccess=()=>resolve(q.result||null);q.onerror=()=>reject(q.error);});
+   const localSnapshot=localStorage.getItem(KEY),localStamp=Number(localStorage.getItem('lexirecall_data_updated_at_v1')||0);
+   // localStorage is the synchronous source of truth: save() writes it before its
+   // asynchronous IndexedDB mirror. Never let an older IDB mirror overwrite it.
+   if(!localSnapshot&&saved?.value){const d=JSON.parse(saved.value);if(d&&Array.isArray(d.cards)){data={...data,...d,categories:(d.categories||[]).map(normalizeCategory),cards:d.cards.map(normalizeCard),history:d.history||[],settings:d.settings||data.settings};localStorage.setItem(KEY,JSON.stringify(data));localStorage.setItem('lexirecall_data_updated_at_v1',String(Number(saved.updatedAt)||now()));}}
+   else{const snapshot=JSON.stringify(data),stamp=localStamp||now();localStorage.setItem('lexirecall_data_updated_at_v1',String(stamp));const tx=db.transaction('state','readwrite');tx.objectStore('state').put({key:'main',value:snapshot,updatedAt:stamp});}
    db.close();
   }
  }catch(e){console.warn('IndexedDB fallback:',e);}
