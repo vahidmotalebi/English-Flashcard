@@ -176,7 +176,7 @@ const now = () => Date.now();
 const uid = () => (crypto && crypto.randomUUID) ? crypto.randomUUID() : 'c'+now().toString(36)+Math.random().toString(36).slice(2,8);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const localDay = (stamp=now()) => {const d=new Date(stamp); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;};
-const defaultData = () => ({version:2,categories:[],cards:[],history:[],settings:{dailyGoal:10,reviewDirection:'fa-en',practiceProgress:{}}});
+const defaultData = () => ({version:2,categories:[],cards:[],history:[],settings:{dailyGoal:10,dailyGoalUpdatedAt:0,reviewDirection:'fa-en',practiceProgress:{}}});
 function loadData(){try{const raw=localStorage.getItem(KEY); if(!raw)return defaultData(); const d=JSON.parse(raw); if(!d||!Array.isArray(d.cards))return defaultData(); return {version:2,categories:Array.isArray(d.categories)?d.categories.map(normalizeCategory):[],cards:d.cards.map(normalizeCard),history:Array.isArray(d.history)?d.history:[],settings:{...defaultData().settings,...(d.settings||{}),dailyGoal:Math.min(500,Math.max(1,Number(d.settings?.dailyGoal)||10)),reviewDirection:d.settings?.reviewDirection==='en-fa'?'en-fa':'fa-en',practiceProgress:(d.settings?.practiceProgress&&typeof d.settings.practiceProgress==='object')?d.settings.practiceProgress:{}}};}catch(e){return defaultData();}}
 function normalizeCard(c){
 const rawCollocations=c.collocationsDetailed??c.collocations??[];
@@ -184,11 +184,11 @@ const collocationsDetailed=Array.isArray(rawCollocations)?rawCollocations.map(x=
 const collocationsText=Array.isArray(c.collocations)?c.collocations.map(x=>typeof x==='string'?x:(String(x.phrase||'')+(x.meaning_fa?' — '+x.meaning_fa:''))).join(' · '):String(c.collocations||collocationsDetailed.map(x=>x.phrase).join(' · '));
 const rawFamily=c.wordFamily??c.word_family??[];
 const wordFamily=Array.isArray(rawFamily)?rawFamily.map(x=>typeof x==='string'?{word:x,part_of_speech:'',meaning_fa:''}:{word:String(x.word||''),part_of_speech:String(x.part_of_speech||x.pos||''),meaning_fa:String(x.meaning_fa||x.meaning||'')}).filter(x=>x.word):[];
-return {id:c.id||uid(),categoryId:String(c.categoryId||c.category_id||''),subcategoryId:String(c.subcategoryId||c.subcategory_id||''),word:String(c.word||''),phonetic:String(c.phonetic??c.ipa??''),pos:String(c.pos??c.part_of_speech??''),meaning:String(c.meaning??c.meaning_fa??''),definition:String(c.definition??c.definition_en??''),example:String(c.example??c.example_en??''),translation:String(c.translation??c.example_fa??''),collocations:collocationsText,collocationsDetailed,grammarPattern:String(c.grammarPattern??c.grammar_pattern??''),wordFamily,usageNote:String(c.usageNote??c.usage_note??''),memoryHook:String(c.memoryHook??c.memory_hook??''),ieltsUse:String(c.ieltsUse??c.ielts_use??''),commonMistake:String(c.commonMistake??c.common_mistake??''),priority:String(c.priority||''),notes:String(c.notes||''),tags:String(Array.isArray(c.tags)?c.tags.join(', '):(c.tags||'')),createdAt:Number(c.createdAt??c.created_at)||now(),due:Number(c.due)||now(),interval:Number(c.interval)||0,ease:Number(c.ease)||2.5,reps:Number(c.reps)||0,lapses:Number(c.lapses)||0,lastReviewed:Number(c.lastReviewed)||0,fsrsCard:c.fsrsCard||null,schedulerMode:c.schedulerMode==='fallback'?'fallback':'fsrs7',updatedAt:Number(c.updatedAt)||now()};
+return {id:c.id||uid(),categoryId:String(c.categoryId||c.category_id||''),subcategoryId:String(c.subcategoryId||c.subcategory_id||''),word:String(c.word||''),phonetic:String(c.phonetic??c.ipa??''),pos:String(c.pos??c.part_of_speech??''),meaning:String(c.meaning??c.meaning_fa??''),definition:String(c.definition??c.definition_en??''),example:String(c.example??c.example_en??''),translation:String(c.translation??c.example_fa??''),collocations:collocationsText,collocationsDetailed,grammarPattern:String(c.grammarPattern??c.grammar_pattern??''),wordFamily,usageNote:String(c.usageNote??c.usage_note??''),memoryHook:String(c.memoryHook??c.memory_hook??''),ieltsUse:String(c.ieltsUse??c.ielts_use??''),commonMistake:String(c.commonMistake??c.common_mistake??''),priority:String(c.priority||''),notes:String(c.notes||''),tags:String(Array.isArray(c.tags)?c.tags.join(', '):(c.tags||'')),createdAt:Number(c.createdAt??c.created_at)||now(),due:Number(c.due)||now(),interval:Number(c.interval)||0,ease:Number(c.ease)||2.5,reps:Number(c.reps)||0,lapses:Number(c.lapses)||0,lastReviewed:Number(c.lastReviewed)||0,fsrsCard:c.fsrsCard||null,schedulerMode:c.schedulerMode==='fallback'?'fallback':'fsrs7',updatedAt:Number(c.updatedAt)||0};
 }
 let activePracticeMode='flashcard';
 let data=loadData(), tab='dashboard', editId=null, revealed=false, typedAnswer='', reviewId=null, forceReview=false, searchTerm='', toastTimer=null, importMode='merge', importTarget=null, sessionReviewed=0, reviewSessionTotal=0, selectedPracticeIds=[], activePracticeIds=null, practiceQueueIds=null, grading=false, reviewPreviews={}, activePracticeKey=null;
-function normalizeCategory(c){const stamp=Number(c.updatedAt)||now();return {id:String(c.id||uid()),updatedAt:stamp,name:String(c.name||'').trim(),priority:['High','Medium','Low'].includes(c.priority)?c.priority:'Medium',subcategories:Array.isArray(c.subcategories)?c.subcategories.map(x=>typeof x==='string'?{id:uid(),name:x,updatedAt:stamp}:{id:String(x.id||uid()),name:String(x.name||'').trim(),updatedAt:Number(x.updatedAt)||stamp}).filter(x=>x.name):[]};}
+function normalizeCategory(c){const stamp=Number(c.updatedAt)||0;return {id:String(c.id||uid()),updatedAt:stamp,name:String(c.name||'').trim(),priority:['High','Medium','Low'].includes(c.priority)?c.priority:'Medium',subcategories:Array.isArray(c.subcategories)?c.subcategories.map(x=>typeof x==='string'?{id:uid(),name:x,updatedAt:stamp}:{id:String(x.id||uid()),name:String(x.name||'').trim(),updatedAt:Number(x.updatedAt)||stamp}).filter(x=>x.name):[]};}
 function categoryById(id){return data.categories.find(x=>x.id===id);}
 function subcategoryById(cat,id){return cat?.subcategories.find(x=>x.id===id);}
 function cardLocation(c){const cat=categoryById(c.categoryId),sub=subcategoryById(cat,c.subcategoryId);return cat&&sub?`${cat.name} / ${sub.name}`:'بدون دسته‌بندی (کارت قدیمی)';}
@@ -205,7 +205,7 @@ function savePracticeProgress(cardId){
  const old=data.settings.practiceProgress?.[activePracticeKey]||{subcategoryIds:activePracticeIds||[],completedIds:[],remainingIds:[]};
  const completed=[...new Set([...(old.completedIds||[]),cardId])];
  const remaining=(practiceQueueIds||[]).filter(id=>id!==cardId&&data.cards.some(c=>c.id===id));
- data.settings.practiceProgress={...(data.settings.practiceProgress||{}),[activePracticeKey]:{subcategoryIds:activePracticeIds||old.subcategoryIds||[],completedIds:completed,remainingIds:remaining,mode:activePracticeMode,status:remaining.length?'active':'completed',updatedAt:now()}};
+ data.settings.practiceProgress={...(data.settings.practiceProgress||{}),[activePracticeKey]:{subcategoryIds:activePracticeIds||old.subcategoryIds||[],completedIds:completed,remainingIds:remaining,mode:activePracticeMode,status:remaining.length?'active':'completed',resetAt:Number(old.resetAt)||0,updatedAt:now()}};
 }
 function formatReviewDelay(due){
  const delta=Math.max(0,Number(due)-now());
@@ -248,6 +248,7 @@ function save(forceFresh=false){
  const oldCats=new Map((previous.categories||[]).map(x=>[x.id,x]));
  const oldSettings=previous.settings||defaultData().settings;
  if(!suppressSettingsStamp && JSON.stringify(data.settings)!==JSON.stringify(oldSettings)){
+  if(Number(data.settings.dailyGoal)!==Number(oldSettings.dailyGoal))data.settings.dailyGoalUpdatedAt=stamp;
   try{localStorage.setItem('lexirecall_settings_updated_at',String(stamp));if(cloudUser?.id)localStorage.setItem('lexirecall_settings_updated_at_'+cloudUser.id,String(stamp));}catch(e){}
  }
  data.cards.forEach(c=>{
@@ -267,6 +268,7 @@ function save(forceFresh=false){
   req.onupgradeneeded=()=>{if(!req.result.objectStoreNames.contains('state'))req.result.createObjectStore('state',{keyPath:'key'});};
   req.onsuccess=()=>{const db=req.result,tx=db.transaction('state','readwrite');tx.objectStore('state').put({key:'main',value:snapshot,updatedAt:stamp});tx.oncomplete=()=>db.close();};
  }catch(e){}
+ scheduleCloudSync();
 }
 function showToast(msg){const el=$('#toast');el.textContent=msg;el.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('show'),3000);}
 function dateText(stamp){if(!stamp)return 'هنوز مرور نشده';return new Date(stamp).toLocaleDateString('fa-IR',{year:'numeric',month:'short',day:'numeric'});}
@@ -275,6 +277,39 @@ function mastered(){return data.cards.filter(c=>c.interval>=21).length;}
 
 // ---------------- LexiRecall Pro: FSRS + local-first + Supabase ----------------
 let fsrsSchedulerPromise=null, supabaseClient=null, cloudUser=null, cloudBusy=false, suppressSettingsStamp=false;
+let cloudSyncTimer=null, cloudSyncNeedsRun=false, internalCloudWrite=false;
+function scheduleCloudSync(){
+ if(!cloudUser)return;
+ if(cloudBusy){if(!internalCloudWrite)cloudSyncNeedsRun=true;return;}
+ if(cloudSyncTimer)clearTimeout(cloudSyncTimer);
+ cloudSyncTimer=setTimeout(()=>{cloudSyncTimer=null;syncCloud(false);},1200);
+}
+function mergePracticeProgress(localProgress={},remoteProgress={}){
+ const out={...(remoteProgress||{})};
+ for(const [key,localEntry] of Object.entries(localProgress||{})){
+  const remoteEntry=out[key];
+  if(!remoteEntry){out[key]=localEntry;continue;}
+  const ls=Number(localEntry?.updatedAt)||0,rs=Number(remoteEntry?.updatedAt)||0;
+  const winner=ls>=rs?localEntry:remoteEntry,older=ls>=rs?remoteEntry:localEntry;
+  if((Number(winner?.resetAt)||0)>Number(older?.updatedAt||0)){out[key]=winner;continue;}
+  const completed=[...new Set([...(localEntry.completedIds||[]),...(remoteEntry.completedIds||[])])];
+  const completedSet=new Set(completed);
+  const remaining=[...new Set([...(localEntry.remainingIds||[]),...(remoteEntry.remainingIds||[])])].filter(id=>!completedSet.has(id));
+  out[key]={...winner,completedIds:completed,remainingIds:remaining,status:remaining.length?'active':'completed',updatedAt:Math.max(ls,rs)};
+ }
+ return out;
+}
+function mergeSettingsByField(localSettings={},remoteSettings={},localStamp=0,remoteStamp=0){
+ const local={...defaultData().settings,...(localSettings||{})};
+ const remote={...defaultData().settings,...(remoteSettings||{})};
+ const merged={...(remoteStamp>localStamp?local:remote),...(remoteStamp>localStamp?remote:local)};
+ const localGoalStamp=Number(local.dailyGoalUpdatedAt)||Number(localStamp)||0;
+ const remoteGoalStamp=Number(remote.dailyGoalUpdatedAt)||Number(remoteStamp)||0;
+ if(remoteGoalStamp>localGoalStamp){merged.dailyGoal=remote.dailyGoal;merged.dailyGoalUpdatedAt=remoteGoalStamp;}
+ else{merged.dailyGoal=local.dailyGoal;merged.dailyGoalUpdatedAt=localGoalStamp;}
+ merged.practiceProgress=mergePracticeProgress(local.practiceProgress,remote.practiceProgress);
+ return merged;
+}
 const FSRS_MODULE_URL='https://esm.sh/ts-fsrs@6';
 async function getFsrScheduler(){
   if(!fsrsSchedulerPromise)fsrsSchedulerPromise=import(FSRS_MODULE_URL).then(async mod=>{
@@ -293,11 +328,12 @@ function reviveFsrsCard(card){
   ['dueAt','lastReviewAt'].forEach(k=>{if(out[k])out[k]=new Date(out[k]);});
   return out;
 }
-async function fetchAllUserRows(sb,table,userId,orderColumn=null){
- const all=[],pageSize=1000;let from=0;
+async function fetchAllUserRows(sb,table,userId,orderColumns=null){
+ const all=[],pageSize=500;let from=0;
+ const orders=Array.isArray(orderColumns)?orderColumns:(orderColumnOrDefault(table,orderColumns));
  while(true){
   let query=sb.from(table).select('*').eq('user_id',userId);
-  if(orderColumn)query=query.order(orderColumn,{ascending:true});
+  for(const column of orders)query=query.order(column,{ascending:true});
   const result=await query.range(from,from+pageSize-1);
   if(result.error)throw result.error;
   const rows=result.data||[];all.push(...rows);
@@ -305,6 +341,12 @@ async function fetchAllUserRows(sb,table,userId,orderColumn=null){
   from+=pageSize;
  }
  return all;
+}
+function orderColumnOrDefault(table,requested){
+ if(requested)return [requested,...(table==='lr_review_logs'?['card_id','rating']:[])];
+ if(table==='lr_review_logs')return ['reviewed_at','card_id','rating'];
+ if(table==='lr_tombstones')return ['kind','record_id'];
+ return ['id'];
 }
 async function upsertInChunks(sb,table,rows,options){
  const size=500;
@@ -357,7 +399,9 @@ function persistCloudSnapshot(){
 }
 function hasLocalLibrary(){return !!(data.categories.length||data.cards.length||data.history.length);}
 async function syncCloud(manual=false){
- const sb=initSupabase();if(!sb||!cloudUser||cloudBusy)return;
+ const sb=initSupabase();if(!sb||!cloudUser)return;
+ if(cloudBusy){cloudSyncNeedsRun=true;return;}
+ if(cloudSyncTimer){clearTimeout(cloudSyncTimer);cloudSyncTimer=null;}
  cloudBusy=true;setSyncMessage('در حال بررسی و ادغام اطلاعات ابری و محلی…');
  try{
   const userId=cloudUser.id;
@@ -376,7 +420,7 @@ async function syncCloud(manual=false){
    fetchAllUserRows(sb,'lr_tombstones',userId)
   ]);
   if(settingsRes.error)throw settingsRes.error;
-  if(switchingAccounts){data=defaultData();save();localStorage.removeItem('lexirecall_pending_cloud_replace_v1');}
+  if(switchingAccounts){internalCloudWrite=true;try{data=defaultData();save();}finally{internalCloudWrite=false;}localStorage.removeItem('lexirecall_pending_cloud_replace_v1');}
   let pending=null;try{pending=JSON.parse(localStorage.getItem('lexirecall_pending_cloud_replace_v1')||'null');}catch(e){}
   const replaceScopes=switchingAccounts?[]:(Array.isArray(pending?.scopes)?[...new Set(pending.scopes.filter(x=>['cards','categories','settings','history'].includes(x)))]:[]);
   if(replaceScopes.length){
@@ -387,10 +431,11 @@ async function syncCloud(manual=false){
   const firstSync=localStorage.getItem(initKey)!=='1';
   const remoteHasData=remoteCats.length>0||remoteCards.length>0||remoteLogs.length>0||!!settingsRes.data;
   let localHasData=hasLocalLibrary(),discardLocalTombstones=switchingAccounts;
+  const ownerKnown=previousOwner===userId;
   if(firstSync&&localHasData){try{localStorage.setItem('lexirecall_premerge_backup_'+userId,JSON.stringify({savedAt:new Date().toISOString(),data:JSON.parse(JSON.stringify(data))}));}catch(e){}}
-  if(firstSync&&remoteHasData&&localHasData&&!replaceScopes.length){
-   const mergeLocal=confirm('حساب ابری از قبل اطلاعات دارد و این دستگاه نیز اطلاعات محلی دارد. اطلاعات ابری ابتدا دریافت شده‌اند؛ با تأیید تو، فقط اطلاعات محلیِ جدید یا منحصربه‌فرد نیز با آن ادغام می‌شوند. برای استفاده صرفاً از نسخه ابری، «لغو» را بزن.');
-   if(!mergeLocal){data=defaultData();save();discardLocalTombstones=true;}
+  if(firstSync&&remoteHasData&&localHasData&&!ownerKnown&&!switchingAccounts&&!replaceScopes.length){
+   const useCloudAsSource=confirm('این دستگاه هنوز به حساب ابری فعلی نسبت داده نشده و هم‌زمان اطلاعات محلی و ابری وجود دارد. برای جلوگیری از ترکیب کتابخانه‌های متفاوت، OK = فقط اطلاعات حساب ابری بارگذاری شود؛ لغو = اطلاعات محلی و ابری ادغام شوند. قبل از هر دو حالت، نسخه محلی پشتیبان‌گیری شده است.');
+   if(useCloudAsSource){internalCloudWrite=true;try{data=defaultData();save();}finally{internalCloudWrite=false;}discardLocalTombstones=true;localHasData=false;}
   }
   if(firstSync&&!remoteHasData&&localHasData&&!replaceScopes.length){
    const choiceKey='lexirecall_first_sync_choice_'+userId;
@@ -491,26 +536,20 @@ async function syncCloud(manual=false){
    const k=`${h.id}|${h.at}|${h.rating}`;if(!tombMap.has('review|'+k)&&!tombMap.has('card|'+h.id)&&!logKeys.has(k)){data.history.push(h);logKeys.add(k);}
   }
 
-  // Settings are merged by their own timestamp.
+  // Merge settings field-by-field: daily goal and each practice set have independent timestamps.
   const settingsKey='lexirecall_settings_updated_at_'+userId;
   let localSettingsStamp=Number(localStorage.getItem(settingsKey)||localStorage.getItem('lexirecall_settings_updated_at')||0);
   const remoteSettingsStamp=settingsRes.data?.updated_at?new Date(settingsRes.data.updated_at).getTime():0;
   if(!localSettingsStamp&&JSON.stringify(data.settings)!==JSON.stringify(defaultData().settings))localSettingsStamp=now();
   let chosenSettingsStamp=replaceScopes.includes('settings')?now():Math.max(localSettingsStamp,remoteSettingsStamp);
-  const localPracticeProgress=data.settings.practiceProgress||{};
   const remoteSettingsPayload=settingsRes.data?.payload||{};
-  if(!replaceScopes.includes('settings')&&settingsRes.data?.payload&&remoteSettingsStamp>localSettingsStamp)data.settings={...defaultData().settings,...remoteSettingsPayload};
-  else if(!settingsRes.data&&!localSettingsStamp)chosenSettingsStamp=now();
-  const mergedPracticeProgress={...(replaceScopes.includes('settings')?{}:(remoteSettingsPayload.practiceProgress||{}))};
-  for(const [key,entry] of Object.entries(localPracticeProgress)){
-   const remoteEntry=mergedPracticeProgress[key];
-   if(!remoteEntry||Number(entry.updatedAt||0)>=Number(remoteEntry.updatedAt||0))mergedPracticeProgress[key]=entry;
-  }
-  data.settings.practiceProgress=mergedPracticeProgress;
+  if(replaceScopes.includes('settings'))data.settings={...defaultData().settings,...data.settings,practiceProgress:{}};
+  else data.settings=mergeSettingsByField(data.settings,remoteSettingsPayload,localSettingsStamp,remoteSettingsStamp);
+  if(!settingsRes.data&&!localSettingsStamp)chosenSettingsStamp=now();
   try{localStorage.setItem(settingsKey,String(chosenSettingsStamp));localStorage.setItem('lexirecall_settings_updated_at',String(chosenSettingsStamp));}catch(e){}
 
   localStorage.setItem('lexirecall_tombstones_v1',JSON.stringify([...tombMap.values()]));
-  suppressSettingsStamp=true;try{save();}finally{suppressSettingsStamp=false;}
+  suppressSettingsStamp=true;internalCloudWrite=true;try{save();}finally{suppressSettingsStamp=false;internalCloudWrite=false;}
   render();
 
   // Upsert current records BEFORE deleting stale cloud records. If an upsert fails,
@@ -551,7 +590,10 @@ async function syncCloud(manual=false){
  }catch(err){
   console.error(err);setSyncMessage('خطا: '+(err.message||'ارتباط ناموفق'));
   showToast('همگام‌سازی کامل نشد. اطلاعات محلی حفظ شده‌اند؛ خطای نمایش‌داده‌شده را بررسی کن.');
- }finally{cloudBusy=false;}
+ }finally{
+  cloudBusy=false;
+  if(cloudSyncNeedsRun){cloudSyncNeedsRun=false;scheduleCloudSync();}
+ }
 }
 function recordTombstone(kind,id){
  try{const key='lexirecall_tombstones_v1',arr=JSON.parse(localStorage.getItem(key)||'[]'),stamp=now(),idx=arr.findIndex(t=>t.kind===kind&&t.id===id);if(idx>=0)arr[idx].deletedAt=stamp;else arr.push({kind,id,deletedAt:stamp});localStorage.setItem(key,JSON.stringify(arr));}catch(e){showToast('ثبت نشانگر حذف ناموفق بود؛ قبل از همگام‌سازی خروجی پشتیبان بگیر.');}
@@ -731,7 +773,7 @@ function readImport(file,mode,target=null){
     if(effectiveMode==='replace')data.categories=parsed.categories.map(c=>{const cat=normalizeCategory(c);cat.updatedAt=stamp;cat.subcategories=cat.subcategories.map(sub=>({...sub,updatedAt:stamp}));return cat;});
     else for(const rawCat of parsed.categories){const incomingCat=normalizeCategory(rawCat);let existing=data.categories.find(x=>x.id===incomingCat.id)||data.categories.find(x=>x.name.toLowerCase()===incomingCat.name.toLowerCase());if(!existing)data.categories.push(incomingCat);else{for(const sub of incomingCat.subcategories)if(!existing.subcategories.some(y=>y.id===sub.id||y.name.toLowerCase()===sub.name.toLowerCase()))existing.subcategories.push(sub);existing.updatedAt=stamp;}}
    }
-   if(!target&&parsed.settings&&effectiveMode==='replace')data.settings={dailyGoal:Number(parsed.settings.dailyGoal)||10,reviewDirection:parsed.settings.reviewDirection==='en-fa'?'en-fa':'fa-en'};
+   if(!target&&parsed.settings&&effectiveMode==='replace')data.settings={...defaultData().settings,dailyGoal:Number(parsed.settings.dailyGoal)||10,reviewDirection:parsed.settings.reviewDirection==='en-fa'?'en-fa':'fa-en',dailyGoalUpdatedAt:now()};
    if(!target&&Array.isArray(parsed.history)&&effectiveMode==='replace')data.history=parsed.history;
    save(effectiveMode==='replace'&&!target);
    if(effectiveMode==='replace'&&!target){
@@ -756,14 +798,14 @@ $('#view').addEventListener('click',e=>{const b=e.target.closest('button');if(!b
  }
  if(saved?.status==='completed'){
   if(!confirm('این مجموعه قبلاً کامل شده است. آیا می‌خواهی یک جلسه جدید از ابتدا شروع کنی؟'))break;
-  saved.status='active';saved.completedIds=[];saved.remainingIds=[];
+  saved.status='active';saved.completedIds=[];saved.remainingIds=[];saved.resetAt=now();
  }
  if(!remaining.length){
   const chosen=data.cards.filter(c=>ids.includes(c.subcategoryId));
   const rank={High:0,Medium:1,Low:2};
   chosen.sort((a,b)=>(rank[categoryById(a.categoryId)?.priority]??1)-(rank[categoryById(b.categoryId)?.priority]??1));
   remaining=chosen.map(c=>c.id);
-  data.settings.practiceProgress={...(data.settings.practiceProgress||{}),[key]:{subcategoryIds:ids,completedIds:[],remainingIds:remaining,mode:'flashcard',status:remaining.length?'active':'completed',updatedAt:now()}};
+  data.settings.practiceProgress={...(data.settings.practiceProgress||{}),[key]:{subcategoryIds:ids,completedIds:[],remainingIds:remaining,mode:'flashcard',status:remaining.length?'active':'completed',resetAt:Number(saved?.resetAt)||0,updatedAt:now()}};
   save();
  }
  activePracticeKey=key;activePracticeIds=ids;practiceQueueIds=remaining;
@@ -774,7 +816,7 @@ $('#view').addEventListener('click',e=>{const b=e.target.closest('button');if(!b
 }case'start-all-practice':activePracticeKey=null;practiceQueueIds=data.cards.map(c=>c.id);activePracticeIds=null;reviewId=null;forceReview=false;revealed=false;typedAnswer='';sessionReviewed=0;reviewSessionTotal=data.cards.length;go('review');break;case'import-into-subcategory':{const cat=categoryById(b.dataset.id),sub=subcategoryById(cat,b.dataset.subid);if(cat&&sub){importTarget={categoryId:cat.id,subcategoryId:sub.id};importMode='merge';$('#importFile').click();}break;}case'rename-category':{const cat=categoryById(b.dataset.id);if(cat){const v=prompt('نام جدید دسته:',cat.name);if(v&&v.trim()){cat.name=v.trim();save();render();}}break;}case'priority-category':{const cat=categoryById(b.dataset.id);if(cat){const v=prompt('اولویت: High / Medium / Low',cat.priority);if(['High','Medium','Low'].includes(v)){cat.priority=v;save();render();}}break;}case'delete-category':{const cat=categoryById(b.dataset.id);if(cat&&confirm(`دسته «${cat.name}» حذف شود؟ کارت‌هایش بدون دسته باقی می‌مانند.`)){recordTombstone('category',cat.id);data.cards.forEach(c=>{if(c.categoryId===cat.id){c.categoryId='';c.subcategoryId='';}});data.categories=data.categories.filter(x=>x.id!==cat.id);save();render();}break;}case'rename-subcategory':{const cat=categoryById(b.dataset.id),sub=subcategoryById(cat,b.dataset.subid);if(sub){const v=prompt('نام جدید درس:',sub.name);if(v&&v.trim()){sub.name=v.trim();save();render();}}break;}case'delete-subcategory':{const cat=categoryById(b.dataset.id),sub=subcategoryById(cat,b.dataset.subid);if(sub&&confirm(`درس «${sub.name}» حذف شود؟ کارت‌های آن بدون دسته باقی می‌مانند.`)){recordTombstone('subcategory',sub.id);data.cards.forEach(c=>{if(c.subcategoryId===sub.id){c.categoryId='';c.subcategoryId='';}});cat.subcategories=cat.subcategories.filter(x=>x.id!==sub.id);selectedPracticeIds=selectedPracticeIds.filter(x=>x!==sub.id);save();render();}break;}case'goto-add':editId=null;go('add');break;case'goto-cards':go('cards');break;case'goto-backup':go('backup');break;case'reveal':revealed=true;render();{const c=data.cards.find(x=>x.id===reviewId);if(c)calculateReviewPreviews(c);}break;case'edit':editCard(b.dataset.id);break;case'cancel-edit':editId=null;go('cards');break;case'clear-form':$('#cardForm')?.reset();break;case'insert-sample':$('#bulkText').value='petrified | وحشت‌زده | I was petrified of speaking in public. | از صحبت در جمع وحشت داشتم.\ndown-to-earth | خاکی و واقع‌بین | She is very down-to-earth. | او خیلی خاکی و واقع‌بین است.\npeople person | فرد اجتماعی و مردم‌دار | He is a real people person. | او واقعاً فردی اجتماعی و مردم‌دار است.';break;case'review-one':activePracticeKey=null;reviewId=b.dataset.id;forceReview=true;revealed=false;typedAnswer='';sessionReviewed=0;reviewSessionTotal=1;practiceQueueIds=[b.dataset.id];go('review');break;case'delete':delCard(b.dataset.id);break;case'export-json':exportJSON();break;case'export-csv':exportCSV();break;case'import-merge':importMode='merge';$('#importFile').click();break;case'import-replace':importMode='replace';$('#importFile').click();break;case'delete-all':if(confirm('همه کارت‌ها، دسته‌ها و سابقه مرور از این دستگاه حذف شوند؟ برای حذف آن‌ها از حساب ابری نیز باید بعداً همگام‌سازی را تأیید کنی. ابتدا نسخه پشتیبان بگیر.')){const stamp=now();data.cards.forEach(c=>recordTombstone('card',c.id));data.categories.forEach(c=>{recordTombstone('category',c.id);c.subcategories.forEach(sub=>recordTombstone('subcategory',sub.id));});data.history.forEach(h=>recordTombstone('review',`${h.id}|${h.at}|${h.rating}`));data=defaultData();save();localStorage.setItem('lexirecall_pending_cloud_replace_v1',JSON.stringify({scopes:['cards','categories','history'],createdAt:stamp,source:'delete-all'}));reviewId=null;go('dashboard');showToast('اطلاعات محلی حذف شدند؛ برای اعمال حذف در فضای ابری، همگام‌سازی را اجرا و تأیید کن.');}break;}return;}if(b.dataset.grade)grade(reviewId,b.dataset.grade);});
 $('#view').addEventListener('submit',e=>{if(e.target.id==='categoryForm'){e.preventDefault();const name=$('#categoryName').value.trim();if(!name)return;if(data.categories.some(x=>x.name.toLowerCase()===name.toLowerCase())){showToast('این دسته قبلاً وجود دارد.');return;}data.categories.push(normalizeCategory({name,priority:$('#categoryPriority').value,subcategories:[]}));save();render();showToast('دسته اصلی ساخته شد.');return;}if(e.target.classList.contains('subcategory-form')){e.preventDefault();const cat=categoryById(e.target.dataset.category),name=e.target.elements.subcategoryName.value.trim();if(!cat||!name)return;if(cat.subcategories.some(x=>x.name.toLowerCase()===name.toLowerCase())){showToast('این درس قبلاً وجود دارد.');return;}cat.subcategories.push({id:uid(),name,updatedAt:now()});save();render();showToast('درس اضافه شد.');return;}if(e.target.id==='cardForm'){e.preventDefault();const f=new FormData(e.target),obj={};for(const k of ['word','meaning','phonetic','pos','definition','example','translation','collocations','notes','tags','categoryId','subcategoryId'])obj[k]=String(f.get(k)||'').trim();const selectedCat=categoryById(obj.categoryId);if(!obj.word||!obj.meaning){showToast('واژه و معنی فارسی لازم هستند.');return;}if(!selectedCat||!subcategoryById(selectedCat,obj.subcategoryId)){showToast('برای هر کارت یک دسته و درس انتخاب کن.');return;}if(editId){const old=data.cards.find(c=>c.id===editId);if(old){Object.assign(old,obj);save();showToast('تغییرات ذخیره شد.');}editId=null;tab='cards';render();}else{data.cards.push(makeCard(obj));save();e.target.reset();showToast('فلش‌کارت اضافه شد.');render();}return;}if(e.target.id==='bulkForm'){e.preventDefault();const raw=$('#bulkText').value.trim();const bulkCat=categoryById($('#bulkCategoryId').value),bulkSub=subcategoryById(bulkCat,$('#bulkSubcategoryId').value);if(!bulkCat||!bulkSub){showToast('برای فهرست، دسته و درس را انتخاب کن.');return;}if(!raw){showToast('ابتدا فهرست واژگان را وارد کن.');return;}const lines=raw.split(/\r?\n/).filter(x=>x.trim());const made=[];for(const line of lines){const parts=line.split('|').map(x=>x.trim());if(!parts[0]||!parts[1])continue;made.push(makeCard({word:parts[0],meaning:parts[1],example:parts[2]||'',translation:parts[3]||'',categoryId:bulkCat.id,subcategoryId:bulkSub.id}));}if(!made.length){showToast('هیچ خط معتبری پیدا نشد؛ هر خط باید حداقل واژه و معنی داشته باشد.');return;}const existing=new Set(data.cards.map(c=>c.word.trim().toLowerCase()));const fresh=[];for(const c of made){const k=c.word.trim().toLowerCase();if(!existing.has(k)){fresh.push(c);existing.add(k);}}data.cards.push(...fresh);save();$('#bulkText').value='';render();showToast(`${fresh.length} کارت اضافه شد؛ ${made.length-fresh.length} مورد تکراری نادیده گرفته شد.`);}});
 $('#view').addEventListener('input',e=>{if(e.target.id==='searchTerm'){const v=e.target.value;const start=e.target.selectionStart;searchTerm=v;const pos=start;render();const el=$('#searchTerm');el.focus();el.setSelectionRange(pos,pos);}if(e.target.id==='typedAnswer')typedAnswer=e.target.value;});
-$('#view').addEventListener('change',e=>{if(e.target.matches('[data-practice-id]')){const id=e.target.dataset.practiceId;if(e.target.checked){if(!selectedPracticeIds.includes(id))selectedPracticeIds.push(id);}else selectedPracticeIds=selectedPracticeIds.filter(x=>x!==id);render();return;}if(e.target.id==='categoryId'||e.target.id==='bulkCategoryId'){const cat=categoryById(e.target.value),targetId=e.target.id==='categoryId'?'subcategoryId':'bulkSubcategoryId',sel=$('#'+targetId);if(sel)sel.innerHTML='<option value="">انتخاب درس</option>'+(cat?cat.subcategories.map(x=>`<option value="${esc(x.id)}">${esc(x.name)}</option>`).join(''):'');return;}if(e.target.id==='reviewDirection'){data.settings.reviewDirection=e.target.value;save();render();}if(e.target.id==='dailyGoal'){data.settings.dailyGoal=Math.min(500,Math.max(1,Math.round(Number(e.target.value)||10)));save();render();showToast('هدف روزانه ذخیره شد.');}if(e.target.id==='settingDirection'){data.settings.reviewDirection=e.target.value;save();render();showToast('جهت مرور ذخیره شد.');}});
+$('#view').addEventListener('change',e=>{if(e.target.matches('[data-practice-id]')){const id=e.target.dataset.practiceId;if(e.target.checked){if(!selectedPracticeIds.includes(id))selectedPracticeIds.push(id);}else selectedPracticeIds=selectedPracticeIds.filter(x=>x!==id);render();return;}if(e.target.id==='categoryId'||e.target.id==='bulkCategoryId'){const cat=categoryById(e.target.value),targetId=e.target.id==='categoryId'?'subcategoryId':'bulkSubcategoryId',sel=$('#'+targetId);if(sel)sel.innerHTML='<option value="">انتخاب درس</option>'+(cat?cat.subcategories.map(x=>`<option value="${esc(x.id)}">${esc(x.name)}</option>`).join(''):'');return;}if(e.target.id==='reviewDirection'){data.settings.reviewDirection=e.target.value;save();render();}if(e.target.id==='dailyGoal'){data.settings.dailyGoal=Math.min(500,Math.max(1,Math.round(Number(e.target.value)||10)));data.settings.dailyGoalUpdatedAt=now();save();render();showToast('هدف روزانه ذخیره شد و برای همگام‌سازی ثبت شد.');}if(e.target.id==='settingDirection'){data.settings.reviewDirection=e.target.value;save();render();showToast('جهت مرور ذخیره شد.');}});
 $('#importFile').addEventListener('change',e=>{const file=e.target.files?.[0],target=importTarget;importTarget=null;if(file)readImport(file,importMode,target);e.target.value='';});
 document.addEventListener('keydown',e=>{if(['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName))return;if(tab!=='review'||!revealed)return;if(e.key==='1')grade(reviewId,'again');if(e.key==='2')grade(reviewId,'hard');if(e.key==='3')grade(reviewId,'good');if(e.key==='4')grade(reviewId,'easy');});
 (async()=>{
