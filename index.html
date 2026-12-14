@@ -367,7 +367,7 @@ function accountView(){
  <div class="panel"><h3>وضعیت اتصال</h3><div class="notice">${configured?'تنظیمات Supabase پیدا شد. می‌توانی وارد حساب شوی.':'برای فعال‌شدن حساب و همگام‌سازی، فایل config.js را با URL و کلید عمومی پروژه Supabase تکمیل کن.'}</div>
  <div id="accountState" class="small muted">${cloudUser?'وارد شده‌ای: '+esc(cloudUser.email||'حساب کاربری'):'هنوز وارد حساب نشده‌ای.'}</div>
  <form id="authForm"><div class="fields"><div class="field"><label for="authEmail">ایمیل</label><input id="authEmail" type="email" required autocomplete="email" placeholder="name@example.com"></div><div class="field"><label for="authPassword">رمز عبور</label><input id="authPassword" type="password" required minlength="8" autocomplete="current-password" placeholder="حداقل ۸ کاراکتر"></div></div><div class="form-actions"><button class="btn primary" type="submit" ${configured?'':'disabled'}>ورود</button><button class="btn secondary" type="button" data-action="signup" ${configured?'':'disabled'}>ساخت حساب</button><button class="btn ghost" type="button" data-action="signout" ${cloudUser?'':'disabled'}>خروج</button></div></form>
- <hr class="divider"><h3>همگام‌سازی ابری</h3><p class="small muted">پس از ورود، اطلاعات محلی و ابری با هم ادغام می‌شوند؛ رکوردهای جدیدتر حفظ می‌شوند و هیچ کتابخانه‌ای صرفاً به‌دلیل همگام‌سازی جایگزین نمی‌شود. پیش از اولین ادغام نیز یک نسخه پشتیبان محلی نگهداری می‌شود.</p><div class="action-row"><button class="btn primary" data-action="sync-now" ${cloudUser?'':'disabled'}>همگام‌سازی اکنون</button><span id="syncState" class="small muted">${cloudUser?'آماده همگام‌سازی':'برای همگام‌سازی ابتدا وارد شو.'}</span></div></div>
+ <hr class="divider"><h3>همگام‌سازی ابری</h3><p class="small muted">پس از ورود، کتابخانه همان حساب از فضای ابری بارگذاری می‌شود. اطلاعات محلیِ قبل از ورود به‌صورت خودکار وارد حساب نمی‌شود و پیش از جایگزینی، نسخه پشتیبان محلی نگهداری خواهد شد. دستگاه‌هایی که قبلاً به همین حساب متصل شده‌اند، تغییرات همگام‌نشده خود را طبق روال عادی ادغام می‌کنند.</p><div class="action-row"><button class="btn primary" data-action="sync-now" ${cloudUser?'':'disabled'}>همگام‌سازی اکنون</button><span id="syncState" class="small muted">${cloudUser?'آماده همگام‌سازی':'برای همگام‌سازی ابتدا وارد شو.'}</span></div></div>
  <div class="panel"><h3>امنیت و حریم خصوصی</h3><ul class="small"><li>کلید عمومی anon در مرورگر قرار می‌گیرد؛ امنیت داده‌ها با Row Level Security اعمال می‌شود.</li><li>هر رکورد به شناسه کاربر متصل است.</li><li>رمز عبور در برنامه ذخیره نمی‌شود؛ مدیریت آن بر عهده Supabase Auth است.</li><li>نسخه محلی حتی بدون اتصال ابری قابل استفاده است.</li></ul></div>`;
 }
 async function refreshAuthState(){
@@ -420,29 +420,47 @@ async function syncCloud(manual=false){
    fetchAllUserRows(sb,'lr_tombstones',userId)
   ]);
   if(settingsRes.error)throw settingsRes.error;
-  if(switchingAccounts){internalCloudWrite=true;try{data=defaultData();save();}finally{internalCloudWrite=false;}localStorage.removeItem('lexirecall_pending_cloud_replace_v1');}
+  const initKey='lexirecall_cloud_initialized_'+userId;
+  const firstSync=localStorage.getItem(initKey)!=='1';
+  const ownerKnown=previousOwner===userId;
+  let localHasData=hasLocalLibrary(),discardLocalTombstones=switchingAccounts;
+
+  // Account isolation policy: on the first connection of an unclaimed browser
+  // to this account, the cloud account is authoritative. Preserve the guest
+  // snapshot locally for recovery, but never merge/upload it into the account.
+  // Devices already owned by this same account retain normal offline reconciliation.
+  const unclaimedFirstLogin=firstSync&&!ownerKnown&&!switchingAccounts;
+  if(unclaimedFirstLogin){
+   try{
+    const guestBackupKey='lexirecall_guest_backup_before_account_'+userId;
+    // Keep the original guest snapshot across retries if a previous sync failed.
+    if(!localStorage.getItem(guestBackupKey))localStorage.setItem(guestBackupKey,JSON.stringify({
+     savedAt:new Date().toISOString(),accountId:userId,
+     data:JSON.parse(JSON.stringify(data))
+    }));
+   }catch(e){throw new Error('تهیه نسخه پشتیبان از اطلاعات محلی پیش از ورود ناموفق بود؛ برای جلوگیری از مخلوط‌شدن اطلاعات، همگام‌سازی متوقف شد.');}
+   suppressSettingsStamp=true;internalCloudWrite=true;
+   try{data=defaultData();save();}finally{suppressSettingsStamp=false;internalCloudWrite=false;}
+   // Anonymous settings timestamps must not outrank this account's cloud settings.
+   localStorage.removeItem('lexirecall_settings_updated_at');
+   localStorage.removeItem('lexirecall_settings_updated_at_'+userId);
+   discardLocalTombstones=true;
+   localHasData=false;
+   // Pending replacement operations created while signed out must not delete
+   // records from the account being opened.
+   localStorage.removeItem('lexirecall_pending_cloud_replace_v1');
+   localStorage.removeItem('lexirecall_first_sync_choice_'+userId);
+  }else if(switchingAccounts){
+   try{localStorage.setItem('lexirecall_account_switch_backup_'+previousOwner,JSON.stringify({savedAt:new Date().toISOString(),data:JSON.parse(JSON.stringify(data))}));}catch(e){}
+   internalCloudWrite=true;try{data=defaultData();save();}finally{internalCloudWrite=false;}
+   localStorage.removeItem('lexirecall_pending_cloud_replace_v1');
+  }
+
   let pending=null;try{pending=JSON.parse(localStorage.getItem('lexirecall_pending_cloud_replace_v1')||'null');}catch(e){}
-  const replaceScopes=switchingAccounts?[]:(Array.isArray(pending?.scopes)?[...new Set(pending.scopes.filter(x=>['cards','categories','settings','history'].includes(x)))]:[]);
+  const replaceScopes=(unclaimedFirstLogin||switchingAccounts)?[]:(Array.isArray(pending?.scopes)?[...new Set(pending.scopes.filter(x=>['cards','categories','settings','history'].includes(x)))]:[]);
   if(replaceScopes.length){
    const ok=confirm(`در این دستگاه عملیات «جایگزینی» انجام شده است. آیا می‌خواهی بخش‌های ${replaceScopes.join('، ')} در حساب ابری ${cloudUser.email||''} نیز دقیقاً با اطلاعات فعلی این دستگاه هماهنگ شوند؟ مواردی که در این دستگاه وجود ندارند از فضای ابری حذف خواهند شد.`);
    if(!ok){setSyncMessage('جایگزینی ابری لغو شد؛ اطلاعات محلی حفظ شده‌اند.');return;}
-  }
-  const initKey='lexirecall_cloud_initialized_'+userId;
-  const firstSync=localStorage.getItem(initKey)!=='1';
-  const remoteHasData=remoteCats.length>0||remoteCards.length>0||remoteLogs.length>0||!!settingsRes.data;
-  let localHasData=hasLocalLibrary(),discardLocalTombstones=switchingAccounts;
-  const ownerKnown=previousOwner===userId;
-  if(firstSync&&localHasData){try{localStorage.setItem('lexirecall_premerge_backup_'+userId,JSON.stringify({savedAt:new Date().toISOString(),data:JSON.parse(JSON.stringify(data))}));}catch(e){}}
-  if(firstSync&&remoteHasData&&localHasData&&!ownerKnown&&!switchingAccounts&&!replaceScopes.length){
-   const useCloudAsSource=confirm('این دستگاه هنوز به حساب ابری فعلی نسبت داده نشده و هم‌زمان اطلاعات محلی و ابری وجود دارد. برای جلوگیری از ترکیب کتابخانه‌های متفاوت، OK = فقط اطلاعات حساب ابری بارگذاری شود؛ لغو = اطلاعات محلی و ابری ادغام شوند. قبل از هر دو حالت، نسخه محلی پشتیبان‌گیری شده است.');
-   if(useCloudAsSource){internalCloudWrite=true;try{data=defaultData();save();}finally{internalCloudWrite=false;}discardLocalTombstones=true;localHasData=false;}
-  }
-  if(firstSync&&!remoteHasData&&localHasData&&!replaceScopes.length){
-   const choiceKey='lexirecall_first_sync_choice_'+userId;
-   if(localStorage.getItem(choiceKey)==='deferred'&&!manual){setSyncMessage('حساب ابری خالی است؛ اطلاعات محلی حفظ شده. برای انتقال، همگام‌سازی دستی را بزن.');return;}
-   const uploadLocal=confirm('حساب ابری هنوز خالی است، اما این دستگاه اطلاعات محلی دارد. آیا می‌خواهی این اطلاعات برای اولین بار به حساب منتقل شود؟');
-   if(!uploadLocal){localStorage.setItem(choiceKey,'deferred');setSyncMessage('اطلاعات محلی حفظ شد و چیزی به ابر ارسال نشد.');return;}
-   localStorage.removeItem(choiceKey);
   }
 
   // Load deletion markers from both places.
@@ -585,8 +603,8 @@ async function syncCloud(manual=false){
   await upsertInChunks(sb,'lr_tombstones',tombRows,{onConflict:'user_id,kind,record_id'});
   if(replaceScopes.length)localStorage.removeItem('lexirecall_pending_cloud_replace_v1');
   localStorage.setItem(initKey,'1');localStorage.setItem('lexirecall_local_owner_v1',userId);
-  setSyncMessage('همگام‌سازی انجام شد · '+new Date().toLocaleTimeString('fa-IR'));
-  showToast('اطلاعات محلی و ابری همگام شدند؛ موارد حذف‌شده نیز به دستگاه‌های دیگر منتقل شدند.');
+  setSyncMessage((unclaimedFirstLogin?'کتابخانه حساب بارگذاری شد · ':'همگام‌سازی انجام شد · ')+new Date().toLocaleTimeString('fa-IR'));
+  showToast(unclaimedFirstLogin?'اطلاعات حساب بارگذاری شد؛ اطلاعات محلی قبلی جداگانه پشتیبان‌گیری شد و وارد حساب نشد.':'اطلاعات حساب همگام شدند؛ موارد حذف‌شده نیز به دستگاه‌های دیگر منتقل شدند.');
  }catch(err){
   console.error(err);setSyncMessage('خطا: '+(err.message||'ارتباط ناموفق'));
   showToast('همگام‌سازی کامل نشد. اطلاعات محلی حفظ شده‌اند؛ خطای نمایش‌داده‌شده را بررسی کن.');
