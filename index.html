@@ -404,8 +404,26 @@ async function signOut(){
 function setSyncMessage(msg){const el=$('#syncState');if(el)el.textContent=msg;}
 function persistCloudSnapshot(){
  const snapshot=JSON.stringify(data),stamp=now();
- try{localStorage.setItem(KEY,snapshot);localStorage.setItem('lexirecall_data_updated_at_v1',String(stamp));}catch(e){throw new Error('ذخیره اطلاعات دریافت‌شده در مرورگر ناموفق بود.');}
+ try{localStorage.setItem(KEY,snapshot);localStorage.setItem('lexirecall_data_updated_at_v1',String(stamp));}catch(e){throw new Error('ذخیره اطلاعات دریافت‌شده در مرورگر ناموفق بود. فضای ذخیره‌سازی مرورگر کافی نیست؛ اطلاعات ابری دریافت شد اما جایگزینی محلی انجام نشد.');}
  try{const req=indexedDB.open('LexiRecallDB',1);req.onsuccess=()=>{const db=req.result;const tx=db.transaction('state','readwrite');tx.objectStore('state').put({key:'main',value:snapshot,updatedAt:stamp});tx.oncomplete=()=>db.close();tx.onerror=()=>db.close();};}catch(e){}
+}
+async function backupBrowserSnapshotToIndexedDB(userId){
+ if(!('indexedDB' in window))throw new Error('مرورگر از IndexedDB پشتیبانی نمی‌کند.');
+ const stamp=now(),backupKey='lexirecall_cloud_reload_backup_'+userId+'_'+stamp;
+ const payload=JSON.stringify({savedAt:new Date().toISOString(),accountId:userId,data:JSON.parse(JSON.stringify(data)),tombstones:localStorage.getItem('lexirecall_tombstones_v1')||'[]'});
+ const db=await new Promise((resolve,reject)=>{
+  let req;try{req=indexedDB.open('LexiRecallDB',1);}catch(e){reject(e);return;}
+  req.onupgradeneeded=()=>{const d=req.result;if(!d.objectStoreNames.contains('state'))d.createObjectStore('state',{keyPath:'key'});};
+  req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error||new Error('بازکردن پایگاه داده محلی ناموفق بود.'));
+  req.onblocked=()=>reject(new Error('پایگاه داده محلی توسط زبانه دیگری قفل شده است.'));
+ });
+ try{
+  await new Promise((resolve,reject)=>{
+   let tx;try{tx=db.transaction('state','readwrite');tx.objectStore('state').put({key:backupKey,value:payload,updatedAt:stamp,kind:'cloud-reload-backup'});}catch(e){reject(e);return;}
+   tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error||new Error('ذخیره نسخه پشتیبان ناموفق بود.'));tx.onabort=()=>reject(tx.error||new Error('تراکنش پشتیبان‌گیری لغو شد.'));
+  });
+ }finally{db.close();}
+ return backupKey;
 }
 function hasLocalLibrary(){return !!(data.categories.length||data.cards.length||data.history.length);}
 async function syncCloud(manual=false,cloudAuthoritative=false){
@@ -442,10 +460,12 @@ async function syncCloud(manual=false,cloudAuthoritative=false){
   // Cloud-authoritative entry: preserve the browser snapshot, then replace it
   // with this account's cloud snapshot. Never merge or upload local guest data.
   if(cloudAuthoritative){
-   const backupKey='lexirecall_cloud_reload_backup_'+userId+'_'+now();
    try{
-    localStorage.setItem(backupKey,JSON.stringify({savedAt:new Date().toISOString(),accountId:userId,data:JSON.parse(JSON.stringify(data)),tombstones:localStorage.getItem('lexirecall_tombstones_v1')||'[]'}));
-   }catch(e){throw new Error('پشتیبان‌گیری از اطلاعات فعلی مرورگر ناموفق بود؛ برای جلوگیری از ازدست‌رفتن اطلاعات، بارگذاری ابری متوقف شد.');}
+    await backupBrowserSnapshotToIndexedDB(userId);
+   }catch(e){
+    console.error('Cloud reload backup failed:',e);
+    throw new Error('تهیه نسخه پشتیبان در IndexedDB ناموفق بود؛ اطلاعات فعلی دست‌نخورده مانده و بارگذاری ابری متوقف شد. علت فنی: '+(e?.message||'خطای نامشخص'));
+   }
    const cloudTombMap=new Map(remoteTombs.map(t=>[String(t.kind)+'|'+String(t.record_id||t.id),Number(t.deleted_at_ms||t.deletedAt||0)]));
    const cloudCategories=remoteCats.filter(row=>{
     const deletedAt=cloudTombMap.get('category|'+row.id)||0;
