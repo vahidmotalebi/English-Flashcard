@@ -277,12 +277,20 @@ function mastered(){return data.cards.filter(c=>c.interval>=21).length;}
 
 // ---------------- LexiRecall Pro: FSRS + local-first + Supabase ----------------
 let fsrsSchedulerPromise=null, supabaseClient=null, cloudUser=null, cloudBusy=false, suppressSettingsStamp=false;
-let cloudSyncTimer=null, cloudSyncNeedsRun=false, internalCloudWrite=false;
+// A browser session must hydrate from the signed-in account before any merge/upload.
+// This is intentionally in-memory: after a reload or a new login, cloud is loaded first again.
+let cloudHydratedUserId=null;
+let cloudSyncTimer=null, cloudSyncNeedsRun=false, cloudSyncNeedsAuthoritative=false, internalCloudWrite=false;
 function scheduleCloudSync(){
  if(!cloudUser)return;
- if(cloudBusy){if(!internalCloudWrite)cloudSyncNeedsRun=true;return;}
+ if(cloudBusy){if(!internalCloudWrite){cloudSyncNeedsRun=true;if(cloudHydratedUserId!==cloudUser.id)cloudSyncNeedsAuthoritative=true;}return;}
  if(cloudSyncTimer)clearTimeout(cloudSyncTimer);
- cloudSyncTimer=setTimeout(()=>{cloudSyncTimer=null;syncCloud(false);},1200);
+ cloudSyncTimer=setTimeout(()=>{cloudSyncTimer=null;syncCloud(false,false);},1200);
+}
+function setCloudSessionUser(user){
+ const nextId=user?.id||null,oldId=cloudUser?.id||null;
+ cloudUser=user||null;
+ if(nextId!==oldId)cloudHydratedUserId=null;
 }
 function mergePracticeProgress(localProgress={},remoteProgress={}){
  const out={...(remoteProgress||{})};
@@ -367,12 +375,14 @@ function accountView(){
  <div class="panel"><h3>وضعیت اتصال</h3><div class="notice">${configured?'تنظیمات Supabase پیدا شد. می‌توانی وارد حساب شوی.':'برای فعال‌شدن حساب و همگام‌سازی، فایل config.js را با URL و کلید عمومی پروژه Supabase تکمیل کن.'}</div>
  <div id="accountState" class="small muted">${cloudUser?'وارد شده‌ای: '+esc(cloudUser.email||'حساب کاربری'):'هنوز وارد حساب نشده‌ای.'}</div>
  <form id="authForm"><div class="fields"><div class="field"><label for="authEmail">ایمیل</label><input id="authEmail" type="email" required autocomplete="email" placeholder="name@example.com"></div><div class="field"><label for="authPassword">رمز عبور</label><input id="authPassword" type="password" required minlength="8" autocomplete="current-password" placeholder="حداقل ۸ کاراکتر"></div></div><div class="form-actions"><button class="btn primary" type="submit" ${configured?'':'disabled'}>ورود</button><button class="btn secondary" type="button" data-action="signup" ${configured?'':'disabled'}>ساخت حساب</button><button class="btn ghost" type="button" data-action="signout" ${cloudUser?'':'disabled'}>خروج</button></div></form>
- <hr class="divider"><h3>همگام‌سازی ابری</h3><p class="small muted">پس از ورود، کتابخانه همان حساب از فضای ابری بارگذاری می‌شود. اطلاعات محلیِ قبل از ورود به‌صورت خودکار وارد حساب نمی‌شود و پیش از جایگزینی، نسخه پشتیبان محلی نگهداری خواهد شد. در هر ورود، نسخه ابری حساب معیار است؛ اطلاعات محلی قبلی فقط پشتیبان می‌شود و خودکار با حساب ادغام نخواهد شد.</p><div class="action-row"><button class="btn primary" data-action="sync-now" ${cloudUser?'':'disabled'}>همگام‌سازی اکنون</button><span id="syncState" class="small muted">${cloudUser?'آماده همگام‌سازی':'برای همگام‌سازی ابتدا وارد شو.'}</span></div></div>
+ <hr class="divider"><h3>همگام‌سازی ابری</h3><p class="small muted">پس از ورود، کتابخانه همان حساب از فضای ابری بارگذاری می‌شود. اطلاعات محلیِ قبل از ورود به‌صورت خودکار وارد حساب نمی‌شود و پیش از جایگزینی، نسخه پشتیبان محلی نگهداری خواهد شد. در هر ورود و با دکمه «بارگذاری مجدد نسخه اصلی از ابر»، نسخه ابری معیار است و جایگزین اطلاعات فعال این دستگاه می‌شود؛ اطلاعات قبلی فقط در نسخه پشتیبان باقی می‌ماند. همگام‌سازی خودکارِ تغییرات جدید پس از بارگذاری اولیه طبق روال عادی انجام می‌شود.</p><div class="action-row"><button class="btn primary" data-action="sync-now" ${cloudUser?'':'disabled'}>بارگذاری مجدد نسخه اصلی از ابر</button><span id="syncState" class="small muted">${cloudUser?'آماده همگام‌سازی':'برای همگام‌سازی ابتدا وارد شو.'}</span></div></div>
  <div class="panel"><h3>امنیت و حریم خصوصی</h3><ul class="small"><li>کلید عمومی anon در مرورگر قرار می‌گیرد؛ امنیت داده‌ها با Row Level Security اعمال می‌شود.</li><li>هر رکورد به شناسه کاربر متصل است.</li><li>رمز عبور در برنامه ذخیره نمی‌شود؛ مدیریت آن بر عهده Supabase Auth است.</li><li>نسخه محلی حتی بدون اتصال ابری قابل استفاده است.</li></ul></div>`;
 }
 async function refreshAuthState(){
  const sb=initSupabase();if(!sb)return;
- const {data:sessionData}=await sb.auth.getSession();cloudUser=sessionData?.session?.user||null;
+ const {data:sessionData,error}=await sb.auth.getSession();
+ if(error)throw error;
+ setCloudSessionUser(sessionData?.session?.user||null);
  if(tab==='account')render();
  if(cloudUser) await syncCloud(false,true);
 }
@@ -382,14 +392,14 @@ async function authSubmit(signup=false){
  if(!email||!password)return;
  const result=signup?await sb.auth.signUp({email,password}):await sb.auth.signInWithPassword({email,password});
  if(result.error){showToast(result.error.message);return;}
- cloudUser=result.data.session?.user||null;
+ setCloudSessionUser(result.data.session?.user||null);
  showToast(signup?'حساب درخواست شد؛ اگر تأیید ایمیل فعال باشد، ایمیلت را تأیید کن.':'ورود موفق بود.');
  render();
- if(cloudUser) await syncCloud(false,true);
+ if(cloudUser){cloudHydratedUserId=null;await syncCloud(false,true);}
 }
 async function signOut(){
  const sb=initSupabase();if(!sb)return;const {error}=await sb.auth.signOut();
- if(error){showToast(error.message);return;}cloudUser=null;render();showToast('از حساب خارج شدی.');
+ if(error){showToast(error.message);return;}setCloudSessionUser(null);render();showToast('از حساب خارج شدی.');
 }
 function setSyncMessage(msg){const el=$('#syncState');if(el)el.textContent=msg;}
 function persistCloudSnapshot(){
@@ -400,7 +410,14 @@ function persistCloudSnapshot(){
 function hasLocalLibrary(){return !!(data.categories.length||data.cards.length||data.history.length);}
 async function syncCloud(manual=false,cloudAuthoritative=false){
  const sb=initSupabase();if(!sb||!cloudUser)return;
- if(cloudBusy){cloudSyncNeedsRun=true;return;}
+ // Never allow a normal reconciliation to run before this browser has loaded
+ // the current account's authoritative cloud snapshot in this session.
+ cloudAuthoritative=!!cloudAuthoritative||cloudHydratedUserId!==cloudUser.id;
+ if(cloudBusy){
+  cloudSyncNeedsRun=true;
+  if(cloudAuthoritative)cloudSyncNeedsAuthoritative=true;
+  return;
+ }
  if(cloudSyncTimer){clearTimeout(cloudSyncTimer);cloudSyncTimer=null;}
  cloudBusy=true;setSyncMessage(cloudAuthoritative?'در حال دریافت نسخه اصلی از فضای ابری…':'در حال همگام‌سازی اطلاعات…');
  try{
@@ -420,6 +437,7 @@ async function syncCloud(manual=false,cloudAuthoritative=false){
    fetchAllUserRows(sb,'lr_tombstones',userId)
   ]);
   if(settingsRes.error)throw settingsRes.error;
+  if(cloudUser?.id!==userId)throw new Error('حساب کاربری هنگام دریافت اطلاعات تغییر کرد؛ برای جلوگیری از جابه‌جایی داده‌ها عملیات متوقف شد.');
 
   // Cloud-authoritative entry: preserve the browser snapshot, then replace it
   // with this account's cloud snapshot. Never merge or upload local guest data.
@@ -461,6 +479,7 @@ async function syncCloud(manual=false,cloudAuthoritative=false){
    persistCloudSnapshot();
    localStorage.setItem('lexirecall_cloud_initialized_'+userId,'1');
    localStorage.setItem('lexirecall_local_owner_v1',userId);
+   cloudHydratedUserId=userId;
    render();
    setSyncMessage('نسخه ابری حساب بارگذاری شد · '+new Date().toLocaleTimeString('fa-IR'));
    showToast('اطلاعات فضای ابری بارگذاری شد؛ اطلاعات قبلی مرورگر فقط در نسخه پشتیبان باقی ماند.');
@@ -650,6 +669,7 @@ async function syncCloud(manual=false,cloudAuthoritative=false){
   await upsertInChunks(sb,'lr_tombstones',tombRows,{onConflict:'user_id,kind,record_id'});
   if(replaceScopes.length)localStorage.removeItem('lexirecall_pending_cloud_replace_v1');
   localStorage.setItem(initKey,'1');localStorage.setItem('lexirecall_local_owner_v1',userId);
+  cloudHydratedUserId=userId;
   setSyncMessage((unclaimedFirstLogin?'کتابخانه حساب بارگذاری شد · ':'همگام‌سازی انجام شد · ')+new Date().toLocaleTimeString('fa-IR'));
   showToast(unclaimedFirstLogin?'اطلاعات حساب بارگذاری شد؛ اطلاعات محلی قبلی جداگانه پشتیبان‌گیری شد و وارد حساب نشد.':'اطلاعات حساب همگام شدند؛ موارد حذف‌شده نیز به دستگاه‌های دیگر منتقل شدند.');
  }catch(err){
@@ -657,7 +677,13 @@ async function syncCloud(manual=false,cloudAuthoritative=false){
   showToast('همگام‌سازی کامل نشد. اطلاعات محلی حفظ شده‌اند؛ خطای نمایش‌داده‌شده را بررسی کن.');
  }finally{
   cloudBusy=false;
-  if(cloudSyncNeedsRun){cloudSyncNeedsRun=false;scheduleCloudSync();}
+  if(cloudSyncNeedsRun){
+   const forceCloudFirst=cloudSyncNeedsAuthoritative||!!cloudUser&&cloudHydratedUserId!==cloudUser.id;
+   cloudSyncNeedsRun=false;cloudSyncNeedsAuthoritative=false;
+   // Preserve the authoritative request when overlapping auth events or manual
+   // clicks arrive during another sync; never downgrade it to a normal merge.
+   Promise.resolve().then(()=>syncCloud(false,forceCloudFirst));
+  }
  }
 }
 function recordTombstone(kind,id){
@@ -854,7 +880,7 @@ function readImport(file,mode,target=null){
 }
 $('#view').addEventListener('submit',e=>{if(e.target.id==='authForm'){e.preventDefault();authSubmit(false);}});
 $('#nav').addEventListener('click',e=>{const b=e.target.closest('[data-tab]');if(b)go(b.dataset.tab);});
-$('#view').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const act=b.dataset.action;if(act){switch(act){case'mode-flashcard':activePracticeMode='flashcard';revealed=false;render();break;case'mode-cloze':activePracticeMode='cloze';revealed=false;render();break;case'mode-sentence':activePracticeMode='sentence';revealed=false;render();break;case'signup':authSubmit(true);break;case'signout':signOut();break;case'sync-now':syncCloud(true);break;case'goto-account':go('account');break;case'goto-dashboard':reviewId=null;forceReview=false;revealed=false;typedAnswer='';practiceQueueIds=null;activePracticeIds=null;activePracticeKey=null;go('dashboard');break;case'goto-review':reviewId=null;forceReview=false;revealed=false;typedAnswer='';activePracticeIds=null;activePracticeKey=null;practiceQueueIds=null;sessionReviewed=0;reviewSessionTotal=dueCards().length;go('review');break;case'goto-practice':go('practice');break;case'goto-categories':go('categories');break;case'select-all-practice':selectedPracticeIds=data.categories.flatMap(x=>x.subcategories.map(y=>y.id));render();break;case'clear-practice':selectedPracticeIds=[];render();break;case'select-category-practice':{const cat=categoryById(b.dataset.id);if(cat){selectedPracticeIds=[...new Set([...selectedPracticeIds,...cat.subcategories.map(x=>x.id)])];render();}break;}case'start-selected-practice':{
+$('#view').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const act=b.dataset.action;if(act){switch(act){case'mode-flashcard':activePracticeMode='flashcard';revealed=false;render();break;case'mode-cloze':activePracticeMode='cloze';revealed=false;render();break;case'mode-sentence':activePracticeMode='sentence';revealed=false;render();break;case'signup':authSubmit(true);break;case'signout':signOut();break;case'sync-now':syncCloud(true,true);break;case'goto-account':go('account');break;case'goto-dashboard':reviewId=null;forceReview=false;revealed=false;typedAnswer='';practiceQueueIds=null;activePracticeIds=null;activePracticeKey=null;go('dashboard');break;case'goto-review':reviewId=null;forceReview=false;revealed=false;typedAnswer='';activePracticeIds=null;activePracticeKey=null;practiceQueueIds=null;sessionReviewed=0;reviewSessionTotal=dueCards().length;go('review');break;case'goto-practice':go('practice');break;case'goto-categories':go('categories');break;case'select-all-practice':selectedPracticeIds=data.categories.flatMap(x=>x.subcategories.map(y=>y.id));render();break;case'clear-practice':selectedPracticeIds=[];render();break;case'select-category-practice':{const cat=categoryById(b.dataset.id);if(cat){selectedPracticeIds=[...new Set([...selectedPracticeIds,...cat.subcategories.map(x=>x.id)])];render();}break;}case'start-selected-practice':{
  const ids=[...new Set(selectedPracticeIds)],key=practiceKey(ids),saved=data.settings.practiceProgress?.[key];
  let remaining=[];
  if(saved?.status==='active'&&Array.isArray(saved.remainingIds)){
@@ -898,7 +924,7 @@ document.addEventListener('keydown',e=>{if(['INPUT','TEXTAREA','SELECT'].include
   }
  }catch(e){console.warn('IndexedDB fallback:',e);}
  render();
- const sb=initSupabase();if(sb){sb.auth.onAuthStateChange((_event,session)=>{const previous=cloudUser?.id||null;cloudUser=session?.user||null;if(tab==='account')render();if(cloudUser&&cloudUser.id!==previous)Promise.resolve().then(()=>syncCloud(false,true));});refreshAuthState();}
+ const sb=initSupabase();if(sb){sb.auth.onAuthStateChange((event,session)=>{const previous=cloudUser?.id||null;if(event==='SIGNED_IN')cloudHydratedUserId=null;if(tab==='account')render();setCloudSessionUser(session?.user||null);if(cloudUser&&(cloudUser.id!==previous||event==='SIGNED_IN'))Promise.resolve().then(()=>syncCloud(false,true));});refreshAuthState();}
  if('serviceWorker' in navigator && location.protocol.startsWith('http'))navigator.serviceWorker.register('./sw.js').catch(console.warn);
 })();
 })();
