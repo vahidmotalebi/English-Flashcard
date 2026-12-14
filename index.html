@@ -14,7 +14,7 @@
 @media(max-width:780px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.topnote{display:none}.word-row{align-items:flex-start;flex-direction:column}.row-actions{width:100%}.row-actions button{flex:1}.page-head{flex-direction:column}.fields{grid-template-columns:1fr}.field.full{grid-column:auto}.brand h1{font-size:19px}}
 @media(max-width:430px){.shell,.top-inner{padding-left:12px;padding-right:12px}.grid{gap:8px}.stat{padding:12px}.stat .value{font-size:25px}.nav{gap:5px}.nav button{padding:9px 11px}.grade-row{grid-template-columns:repeat(2,1fr)}.review-card{min-height:260px;padding:21px 15px}.panel{padding:15px}}
 
-/* v13: evidence-based learning insights and response comparison */
+/* v14: paginated cloud sync, resumable category practice, review previews and custom daily target */
 .review-user-response{width:100%;margin:0 0 14px;padding:12px 14px;border:1px solid #d9e5ee;border-radius:12px;background:#f6f9fc;text-align:right;display:grid;gap:5px}
 .review-user-response span{font-size:11px;color:var(--muted);font-weight:700}
 .review-user-response strong{font-size:14px;line-height:1.8;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink)}
@@ -176,23 +176,71 @@ const now = () => Date.now();
 const uid = () => (crypto && crypto.randomUUID) ? crypto.randomUUID() : 'c'+now().toString(36)+Math.random().toString(36).slice(2,8);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const localDay = (stamp=now()) => {const d=new Date(stamp); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;};
-const defaultData = () => ({version:2,categories:[],cards:[],history:[],settings:{dailyGoal:10,reviewDirection:'fa-en'}});
-function loadData(){try{const raw=localStorage.getItem(KEY); if(!raw)return defaultData(); const d=JSON.parse(raw); if(!d||!Array.isArray(d.cards))return defaultData(); return {version:2,categories:Array.isArray(d.categories)?d.categories.map(normalizeCategory):[],cards:d.cards.map(normalizeCard),history:Array.isArray(d.history)?d.history:[],settings:{dailyGoal:Number(d.settings?.dailyGoal)||10,reviewDirection:d.settings?.reviewDirection==='en-fa'?'en-fa':'fa-en'}};}catch(e){return defaultData();}}
+const defaultData = () => ({version:2,categories:[],cards:[],history:[],settings:{dailyGoal:10,dailyGoalUpdatedAt:0,reviewDirection:'fa-en',practiceProgress:{}}});
+function loadData(){try{const raw=localStorage.getItem(KEY); if(!raw)return defaultData(); const d=JSON.parse(raw); if(!d||!Array.isArray(d.cards))return defaultData(); return {version:2,categories:Array.isArray(d.categories)?d.categories.map(normalizeCategory):[],cards:d.cards.map(normalizeCard),history:Array.isArray(d.history)?d.history:[],settings:{...defaultData().settings,...(d.settings||{}),dailyGoal:Math.min(500,Math.max(1,Number(d.settings?.dailyGoal)||10)),reviewDirection:d.settings?.reviewDirection==='en-fa'?'en-fa':'fa-en',practiceProgress:(d.settings?.practiceProgress&&typeof d.settings.practiceProgress==='object')?d.settings.practiceProgress:{}}};}catch(e){return defaultData();}}
 function normalizeCard(c){
 const rawCollocations=c.collocationsDetailed??c.collocations??[];
 const collocationsDetailed=Array.isArray(rawCollocations)?rawCollocations.map(x=>typeof x==='string'?{phrase:x,meaning_fa:''}:{phrase:String(x.phrase||x.word||''),meaning_fa:String(x.meaning_fa||x.meaning||'')}).filter(x=>x.phrase):[];
 const collocationsText=Array.isArray(c.collocations)?c.collocations.map(x=>typeof x==='string'?x:(String(x.phrase||'')+(x.meaning_fa?' — '+x.meaning_fa:''))).join(' · '):String(c.collocations||collocationsDetailed.map(x=>x.phrase).join(' · '));
 const rawFamily=c.wordFamily??c.word_family??[];
 const wordFamily=Array.isArray(rawFamily)?rawFamily.map(x=>typeof x==='string'?{word:x,part_of_speech:'',meaning_fa:''}:{word:String(x.word||''),part_of_speech:String(x.part_of_speech||x.pos||''),meaning_fa:String(x.meaning_fa||x.meaning||'')}).filter(x=>x.word):[];
-return {id:c.id||uid(),categoryId:String(c.categoryId||c.category_id||''),subcategoryId:String(c.subcategoryId||c.subcategory_id||''),word:String(c.word||''),phonetic:String(c.phonetic??c.ipa??''),pos:String(c.pos??c.part_of_speech??''),meaning:String(c.meaning??c.meaning_fa??''),definition:String(c.definition??c.definition_en??''),example:String(c.example??c.example_en??''),translation:String(c.translation??c.example_fa??''),collocations:collocationsText,collocationsDetailed,grammarPattern:String(c.grammarPattern??c.grammar_pattern??''),wordFamily,usageNote:String(c.usageNote??c.usage_note??''),memoryHook:String(c.memoryHook??c.memory_hook??''),ieltsUse:String(c.ieltsUse??c.ielts_use??''),commonMistake:String(c.commonMistake??c.common_mistake??''),priority:String(c.priority||''),notes:String(c.notes||''),tags:String(Array.isArray(c.tags)?c.tags.join(', '):(c.tags||'')),createdAt:Number(c.createdAt??c.created_at)||now(),due:Number(c.due)||now(),interval:Number(c.interval)||0,ease:Number(c.ease)||2.5,reps:Number(c.reps)||0,lapses:Number(c.lapses)||0,lastReviewed:Number(c.lastReviewed)||0,fsrsCard:c.fsrsCard||null,schedulerMode:c.schedulerMode==='fallback'?'fallback':'fsrs7',updatedAt:Number(c.updatedAt)||now()};
+return {id:c.id||uid(),categoryId:String(c.categoryId||c.category_id||''),subcategoryId:String(c.subcategoryId||c.subcategory_id||''),word:String(c.word||''),phonetic:String(c.phonetic??c.ipa??''),pos:String(c.pos??c.part_of_speech??''),meaning:String(c.meaning??c.meaning_fa??''),definition:String(c.definition??c.definition_en??''),example:String(c.example??c.example_en??''),translation:String(c.translation??c.example_fa??''),collocations:collocationsText,collocationsDetailed,grammarPattern:String(c.grammarPattern??c.grammar_pattern??''),wordFamily,usageNote:String(c.usageNote??c.usage_note??''),memoryHook:String(c.memoryHook??c.memory_hook??''),ieltsUse:String(c.ieltsUse??c.ielts_use??''),commonMistake:String(c.commonMistake??c.common_mistake??''),priority:String(c.priority||''),notes:String(c.notes||''),tags:String(Array.isArray(c.tags)?c.tags.join(', '):(c.tags||'')),createdAt:Number(c.createdAt??c.created_at)||now(),due:Number(c.due)||now(),interval:Number(c.interval)||0,ease:Number(c.ease)||2.5,reps:Number(c.reps)||0,lapses:Number(c.lapses)||0,lastReviewed:Number(c.lastReviewed)||0,fsrsCard:c.fsrsCard||null,schedulerMode:c.schedulerMode==='fallback'?'fallback':'fsrs7',updatedAt:Number(c.updatedAt)||0};
 }
 let activePracticeMode='flashcard';
-let data=loadData(), tab='dashboard', editId=null, revealed=false, typedAnswer='', reviewId=null, forceReview=false, searchTerm='', toastTimer=null, importMode='merge', importTarget=null, sessionReviewed=0, reviewSessionTotal=0, selectedPracticeIds=[], activePracticeIds=null, practiceQueueIds=null, grading=false;
-function normalizeCategory(c){const stamp=Number(c.updatedAt)||now();return {id:String(c.id||uid()),updatedAt:stamp,name:String(c.name||'').trim(),priority:['High','Medium','Low'].includes(c.priority)?c.priority:'Medium',subcategories:Array.isArray(c.subcategories)?c.subcategories.map(x=>typeof x==='string'?{id:uid(),name:x,updatedAt:stamp}:{id:String(x.id||uid()),name:String(x.name||'').trim(),updatedAt:Number(x.updatedAt)||stamp}).filter(x=>x.name):[]};}
+let data=loadData(), tab='dashboard', editId=null, revealed=false, typedAnswer='', reviewId=null, forceReview=false, searchTerm='', toastTimer=null, importMode='merge', importTarget=null, sessionReviewed=0, reviewSessionTotal=0, selectedPracticeIds=[], activePracticeIds=null, practiceQueueIds=null, grading=false, reviewPreviews={}, activePracticeKey=null;
+function normalizeCategory(c){const stamp=Number(c.updatedAt)||0;return {id:String(c.id||uid()),updatedAt:stamp,name:String(c.name||'').trim(),priority:['High','Medium','Low'].includes(c.priority)?c.priority:'Medium',subcategories:Array.isArray(c.subcategories)?c.subcategories.map(x=>typeof x==='string'?{id:uid(),name:x,updatedAt:stamp}:{id:String(x.id||uid()),name:String(x.name||'').trim(),updatedAt:Number(x.updatedAt)||stamp}).filter(x=>x.name):[]};}
 function categoryById(id){return data.categories.find(x=>x.id===id);}
 function subcategoryById(cat,id){return cat?.subcategories.find(x=>x.id===id);}
 function cardLocation(c){const cat=categoryById(c.categoryId),sub=subcategoryById(cat,c.subcategoryId);return cat&&sub?`${cat.name} / ${sub.name}`:'بدون دسته‌بندی (کارت قدیمی)';}
 function dueCards(){if(Array.isArray(practiceQueueIds))return practiceQueueIds.map(id=>data.cards.find(c=>c.id===id)).filter(Boolean);return data.cards.filter(c=>c.due<=now()).sort((a,b)=>a.due-b.due);}
+function practiceKey(ids){return 'sub:'+[...new Set(ids||[])].sort().join('|');}
+function practiceProgressLabel(subId){
+ const p=data.settings.practiceProgress?.[practiceKey([subId])];
+ if(!p)return '';
+ const done=(p.completedIds||[]).length,total=done+(p.remainingIds||[]).length;
+ return p.status==='completed'?'تکمیل‌شده':`${done} از ${total} انجام شده`;
+}
+function savePracticeProgress(cardId){
+ if(!activePracticeKey||!Array.isArray(practiceQueueIds))return;
+ const old=data.settings.practiceProgress?.[activePracticeKey]||{subcategoryIds:activePracticeIds||[],completedIds:[],remainingIds:[]};
+ const completed=[...new Set([...(old.completedIds||[]),cardId])];
+ const remaining=(practiceQueueIds||[]).filter(id=>id!==cardId&&data.cards.some(c=>c.id===id));
+ data.settings.practiceProgress={...(data.settings.practiceProgress||{}),[activePracticeKey]:{subcategoryIds:activePracticeIds||old.subcategoryIds||[],completedIds:completed,remainingIds:remaining,mode:activePracticeMode,status:remaining.length?'active':'completed',resetAt:Number(old.resetAt)||0,updatedAt:now()}};
+}
+function formatReviewDelay(due){
+ const delta=Math.max(0,Number(due)-now());
+ if(delta<60000)return 'کمتر از ۱ دقیقه';
+ const mins=Math.round(delta/60000);
+ if(mins<60)return `${mins.toLocaleString('fa-IR')} دقیقه دیگر`;
+ const hours=Math.round(delta/3600000);
+ if(hours<24)return `${hours.toLocaleString('fa-IR')} ساعت دیگر`;
+ const days=Math.round(delta/86400000);
+ if(days<30)return `${days.toLocaleString('fa-IR')} روز دیگر`;
+ return new Date(due).toLocaleDateString('fa-IR',{year:'numeric',month:'short',day:'numeric'});
+}
+function fallbackDueForGrade(card,rating,at=now()){
+ let interval=Number(card.interval)||0,reps=Number(card.reps)||0,ease=Number(card.ease)||2.5;
+ if(rating==='again')return at+10*60*1000;
+ if(rating==='hard'){interval=reps===0?1:Math.max(1,Math.ceil(interval*1.2));}
+ else if(rating==='good'){interval=reps===0?1:reps===1?3:Math.max(1,Math.round(interval*ease));}
+ else{interval=reps===0?3:Math.max(4,Math.round(interval*ease*1.3));}
+ return at+interval*86400000;
+}
+async function calculateReviewPreviews(card){
+ const currentId=card.id,at=new Date(),grades={again:1,hard:2,good:3,easy:4},out={};
+ try{
+  const engine=await getFsrScheduler();
+  const prior=(card.schedulerMode!=='fallback'?reviveFsrsCard(card.fsrsCard):null)||engine.newCard({cardId:card.id,now:new Date(card.createdAt||Date.now())});
+  for(const [key,grade] of Object.entries(grades)){
+   const result=engine.review({card:reviveFsrsCard(JSON.parse(JSON.stringify(serializeFsrsCard(prior))))||prior,grade,now:at});
+   out[key]=new Date(result.card.dueAt).getTime();
+  }
+ }catch(err){
+  for(const key of Object.keys(grades))out[key]=fallbackDueForGrade(card,key,at.getTime());
+  out.fallback=true;
+ }
+ if(reviewId===currentId&&revealed){reviewPreviews[currentId]=out;render();}
+}
 function save(forceFresh=false){
  const stamp=now();let previous={cards:[],categories:[]};
  try{previous=JSON.parse(localStorage.getItem(KEY)||'{}');}catch(e){}
@@ -200,6 +248,7 @@ function save(forceFresh=false){
  const oldCats=new Map((previous.categories||[]).map(x=>[x.id,x]));
  const oldSettings=previous.settings||defaultData().settings;
  if(!suppressSettingsStamp && JSON.stringify(data.settings)!==JSON.stringify(oldSettings)){
+  if(Number(data.settings.dailyGoal)!==Number(oldSettings.dailyGoal))data.settings.dailyGoalUpdatedAt=stamp;
   try{localStorage.setItem('lexirecall_settings_updated_at',String(stamp));if(cloudUser?.id)localStorage.setItem('lexirecall_settings_updated_at_'+cloudUser.id,String(stamp));}catch(e){}
  }
  data.cards.forEach(c=>{
@@ -219,6 +268,7 @@ function save(forceFresh=false){
   req.onupgradeneeded=()=>{if(!req.result.objectStoreNames.contains('state'))req.result.createObjectStore('state',{keyPath:'key'});};
   req.onsuccess=()=>{const db=req.result,tx=db.transaction('state','readwrite');tx.objectStore('state').put({key:'main',value:snapshot,updatedAt:stamp});tx.oncomplete=()=>db.close();};
  }catch(e){}
+ scheduleCloudSync();
 }
 function showToast(msg){const el=$('#toast');el.textContent=msg;el.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('show'),3000);}
 function dateText(stamp){if(!stamp)return 'هنوز مرور نشده';return new Date(stamp).toLocaleDateString('fa-IR',{year:'numeric',month:'short',day:'numeric'});}
@@ -227,6 +277,39 @@ function mastered(){return data.cards.filter(c=>c.interval>=21).length;}
 
 // ---------------- LexiRecall Pro: FSRS + local-first + Supabase ----------------
 let fsrsSchedulerPromise=null, supabaseClient=null, cloudUser=null, cloudBusy=false, suppressSettingsStamp=false;
+let cloudSyncTimer=null, cloudSyncNeedsRun=false, internalCloudWrite=false;
+function scheduleCloudSync(){
+ if(!cloudUser)return;
+ if(cloudBusy){if(!internalCloudWrite)cloudSyncNeedsRun=true;return;}
+ if(cloudSyncTimer)clearTimeout(cloudSyncTimer);
+ cloudSyncTimer=setTimeout(()=>{cloudSyncTimer=null;syncCloud(false);},1200);
+}
+function mergePracticeProgress(localProgress={},remoteProgress={}){
+ const out={...(remoteProgress||{})};
+ for(const [key,localEntry] of Object.entries(localProgress||{})){
+  const remoteEntry=out[key];
+  if(!remoteEntry){out[key]=localEntry;continue;}
+  const ls=Number(localEntry?.updatedAt)||0,rs=Number(remoteEntry?.updatedAt)||0;
+  const winner=ls>=rs?localEntry:remoteEntry,older=ls>=rs?remoteEntry:localEntry;
+  if((Number(winner?.resetAt)||0)>Number(older?.updatedAt||0)){out[key]=winner;continue;}
+  const completed=[...new Set([...(localEntry.completedIds||[]),...(remoteEntry.completedIds||[])])];
+  const completedSet=new Set(completed);
+  const remaining=[...new Set([...(localEntry.remainingIds||[]),...(remoteEntry.remainingIds||[])])].filter(id=>!completedSet.has(id));
+  out[key]={...winner,completedIds:completed,remainingIds:remaining,status:remaining.length?'active':'completed',updatedAt:Math.max(ls,rs)};
+ }
+ return out;
+}
+function mergeSettingsByField(localSettings={},remoteSettings={},localStamp=0,remoteStamp=0){
+ const local={...defaultData().settings,...(localSettings||{})};
+ const remote={...defaultData().settings,...(remoteSettings||{})};
+ const merged={...(remoteStamp>localStamp?local:remote),...(remoteStamp>localStamp?remote:local)};
+ const localGoalStamp=Number(local.dailyGoalUpdatedAt)||Number(localStamp)||0;
+ const remoteGoalStamp=Number(remote.dailyGoalUpdatedAt)||Number(remoteStamp)||0;
+ if(remoteGoalStamp>localGoalStamp){merged.dailyGoal=remote.dailyGoal;merged.dailyGoalUpdatedAt=remoteGoalStamp;}
+ else{merged.dailyGoal=local.dailyGoal;merged.dailyGoalUpdatedAt=localGoalStamp;}
+ merged.practiceProgress=mergePracticeProgress(local.practiceProgress,remote.practiceProgress);
+ return merged;
+}
 const FSRS_MODULE_URL='https://esm.sh/ts-fsrs@6';
 async function getFsrScheduler(){
   if(!fsrsSchedulerPromise)fsrsSchedulerPromise=import(FSRS_MODULE_URL).then(async mod=>{
@@ -245,6 +328,33 @@ function reviveFsrsCard(card){
   ['dueAt','lastReviewAt'].forEach(k=>{if(out[k])out[k]=new Date(out[k]);});
   return out;
 }
+async function fetchAllUserRows(sb,table,userId,orderColumns=null){
+ const all=[],pageSize=500;let from=0;
+ const orders=Array.isArray(orderColumns)?orderColumns:(orderColumnOrDefault(table,orderColumns));
+ while(true){
+  let query=sb.from(table).select('*').eq('user_id',userId);
+  for(const column of orders)query=query.order(column,{ascending:true});
+  const result=await query.range(from,from+pageSize-1);
+  if(result.error)throw result.error;
+  const rows=result.data||[];all.push(...rows);
+  if(rows.length<pageSize)break;
+  from+=pageSize;
+ }
+ return all;
+}
+function orderColumnOrDefault(table,requested){
+ if(requested)return [requested,...(table==='lr_review_logs'?['card_id','rating']:[])];
+ if(table==='lr_review_logs')return ['reviewed_at','card_id','rating'];
+ if(table==='lr_tombstones')return ['kind','record_id'];
+ return ['id'];
+}
+async function upsertInChunks(sb,table,rows,options){
+ const size=500;
+ for(let i=0;i<rows.length;i+=size){
+  const result=await sb.from(table).upsert(rows.slice(i,i+size),options||{});
+  if(result.error)throw result.error;
+ }
+}
 function initSupabase(){
   const cfg=window.LEXIRECALL_CONFIG||{};
   if(!cfg.supabaseUrl||!cfg.supabaseAnonKey||!window.supabase?.createClient)return null;
@@ -257,7 +367,7 @@ function accountView(){
  <div class="panel"><h3>وضعیت اتصال</h3><div class="notice">${configured?'تنظیمات Supabase پیدا شد. می‌توانی وارد حساب شوی.':'برای فعال‌شدن حساب و همگام‌سازی، فایل config.js را با URL و کلید عمومی پروژه Supabase تکمیل کن.'}</div>
  <div id="accountState" class="small muted">${cloudUser?'وارد شده‌ای: '+esc(cloudUser.email||'حساب کاربری'):'هنوز وارد حساب نشده‌ای.'}</div>
  <form id="authForm"><div class="fields"><div class="field"><label for="authEmail">ایمیل</label><input id="authEmail" type="email" required autocomplete="email" placeholder="name@example.com"></div><div class="field"><label for="authPassword">رمز عبور</label><input id="authPassword" type="password" required minlength="8" autocomplete="current-password" placeholder="حداقل ۸ کاراکتر"></div></div><div class="form-actions"><button class="btn primary" type="submit" ${configured?'':'disabled'}>ورود</button><button class="btn secondary" type="button" data-action="signup" ${configured?'':'disabled'}>ساخت حساب</button><button class="btn ghost" type="button" data-action="signout" ${cloudUser?'':'disabled'}>خروج</button></div></form>
- <hr class="divider"><h3>همگام‌سازی ابری</h3><p class="small muted">پس از ورود، اطلاعات محلی و ابری با هم ادغام می‌شوند؛ رکوردهای جدیدتر حفظ می‌شوند و هیچ کتابخانه‌ای صرفاً به‌دلیل همگام‌سازی جایگزین نمی‌شود. پیش از اولین ادغام نیز یک نسخه پشتیبان محلی نگهداری می‌شود.</p><div class="action-row"><button class="btn primary" data-action="sync-now" ${cloudUser?'':'disabled'}>همگام‌سازی اکنون</button><span id="syncState" class="small muted">${cloudUser?'آماده همگام‌سازی':'برای همگام‌سازی ابتدا وارد شو.'}</span></div></div>
+ <hr class="divider"><h3>همگام‌سازی ابری</h3><p class="small muted">پس از ورود، کتابخانه همان حساب از فضای ابری بارگذاری می‌شود. اطلاعات محلیِ قبل از ورود به‌صورت خودکار وارد حساب نمی‌شود و پیش از جایگزینی، نسخه پشتیبان محلی نگهداری خواهد شد. دستگاه‌هایی که قبلاً به همین حساب متصل شده‌اند، تغییرات همگام‌نشده خود را طبق روال عادی ادغام می‌کنند.</p><div class="action-row"><button class="btn primary" data-action="sync-now" ${cloudUser?'':'disabled'}>همگام‌سازی اکنون</button><span id="syncState" class="small muted">${cloudUser?'آماده همگام‌سازی':'برای همگام‌سازی ابتدا وارد شو.'}</span></div></div>
  <div class="panel"><h3>امنیت و حریم خصوصی</h3><ul class="small"><li>کلید عمومی anon در مرورگر قرار می‌گیرد؛ امنیت داده‌ها با Row Level Security اعمال می‌شود.</li><li>هر رکورد به شناسه کاربر متصل است.</li><li>رمز عبور در برنامه ذخیره نمی‌شود؛ مدیریت آن بر عهده Supabase Auth است.</li><li>نسخه محلی حتی بدون اتصال ابری قابل استفاده است.</li></ul></div>`;
 }
 async function refreshAuthState(){
@@ -289,42 +399,74 @@ function persistCloudSnapshot(){
 }
 function hasLocalLibrary(){return !!(data.categories.length||data.cards.length||data.history.length);}
 async function syncCloud(manual=false){
- const sb=initSupabase();if(!sb||!cloudUser||cloudBusy)return;
+ const sb=initSupabase();if(!sb||!cloudUser)return;
+ if(cloudBusy){cloudSyncNeedsRun=true;return;}
+ if(cloudSyncTimer){clearTimeout(cloudSyncTimer);cloudSyncTimer=null;}
  cloudBusy=true;setSyncMessage('در حال بررسی و ادغام اطلاعات ابری و محلی…');
  try{
   const userId=cloudUser.id;
-  const [catsRes,cardsRes,logsRes,settingsRes,tombRes]=await Promise.all([
-   sb.from('lr_categories').select('*').eq('user_id',userId),
-   sb.from('lr_cards').select('*').eq('user_id',userId),
-   sb.from('lr_review_logs').select('*').eq('user_id',userId).order('reviewed_at',{ascending:true}).limit(10000),
+  const ownerKey='lexirecall_local_owner_v1',previousOwner=localStorage.getItem(ownerKey);
+  const switchingAccounts=!!(previousOwner&&previousOwner!==userId&&hasLocalLibrary());
+  if(switchingAccounts){
+   try{localStorage.setItem('lexirecall_account_switch_backup_'+previousOwner,JSON.stringify({savedAt:new Date().toISOString(),data:JSON.parse(JSON.stringify(data))}));}catch(e){}
+   const switchToCloud=confirm('این دستگاه قبلاً با حساب دیگری استفاده شده است. برای جلوگیری از مخلوط شدن اطلاعات دو حساب، اطلاعات محلی فعلی پشتیبان‌گیری و با اطلاعات حساب جدید جایگزین می‌شود. ادامه می‌دهی؟');
+   if(!switchToCloud){setSyncMessage('تغییر حساب متوقف شد؛ اطلاعات محلی دست‌نخورده ماند.');return;}
+  }
+  const [remoteCats,remoteCards,remoteLogs,settingsRes,remoteTombs]=await Promise.all([
+   fetchAllUserRows(sb,'lr_categories',userId),
+   fetchAllUserRows(sb,'lr_cards',userId),
+   fetchAllUserRows(sb,'lr_review_logs',userId,'reviewed_at'),
    sb.from('lr_user_settings').select('*').eq('user_id',userId).maybeSingle(),
-   sb.from('lr_tombstones').select('*').eq('user_id',userId)
+   fetchAllUserRows(sb,'lr_tombstones',userId)
   ]);
-  for(const r of [catsRes,cardsRes,logsRes,settingsRes,tombRes])if(r.error)throw r.error;
-  const remoteCats=catsRes.data||[],remoteCards=cardsRes.data||[],remoteLogs=logsRes.data||[],remoteTombs=tombRes.data||[];
+  if(settingsRes.error)throw settingsRes.error;
+  const initKey='lexirecall_cloud_initialized_'+userId;
+  const firstSync=localStorage.getItem(initKey)!=='1';
+  const ownerKnown=previousOwner===userId;
+  let localHasData=hasLocalLibrary(),discardLocalTombstones=switchingAccounts;
+
+  // Account isolation policy: on the first connection of an unclaimed browser
+  // to this account, the cloud account is authoritative. Preserve the guest
+  // snapshot locally for recovery, but never merge/upload it into the account.
+  // Devices already owned by this same account retain normal offline reconciliation.
+  const unclaimedFirstLogin=firstSync&&!ownerKnown&&!switchingAccounts;
+  if(unclaimedFirstLogin){
+   try{
+    const guestBackupKey='lexirecall_guest_backup_before_account_'+userId;
+    // Keep the original guest snapshot across retries if a previous sync failed.
+    if(!localStorage.getItem(guestBackupKey))localStorage.setItem(guestBackupKey,JSON.stringify({
+     savedAt:new Date().toISOString(),accountId:userId,
+     data:JSON.parse(JSON.stringify(data))
+    }));
+   }catch(e){throw new Error('تهیه نسخه پشتیبان از اطلاعات محلی پیش از ورود ناموفق بود؛ برای جلوگیری از مخلوط‌شدن اطلاعات، همگام‌سازی متوقف شد.');}
+   suppressSettingsStamp=true;internalCloudWrite=true;
+   try{data=defaultData();save();}finally{suppressSettingsStamp=false;internalCloudWrite=false;}
+   // Anonymous settings timestamps must not outrank this account's cloud settings.
+   localStorage.removeItem('lexirecall_settings_updated_at');
+   localStorage.removeItem('lexirecall_settings_updated_at_'+userId);
+   discardLocalTombstones=true;
+   localHasData=false;
+   // Pending replacement operations created while signed out must not delete
+   // records from the account being opened.
+   localStorage.removeItem('lexirecall_pending_cloud_replace_v1');
+   localStorage.removeItem('lexirecall_first_sync_choice_'+userId);
+  }else if(switchingAccounts){
+   try{localStorage.setItem('lexirecall_account_switch_backup_'+previousOwner,JSON.stringify({savedAt:new Date().toISOString(),data:JSON.parse(JSON.stringify(data))}));}catch(e){}
+   internalCloudWrite=true;try{data=defaultData();save();}finally{internalCloudWrite=false;}
+   localStorage.removeItem('lexirecall_pending_cloud_replace_v1');
+  }
+
   let pending=null;try{pending=JSON.parse(localStorage.getItem('lexirecall_pending_cloud_replace_v1')||'null');}catch(e){}
-  const replaceScopes=Array.isArray(pending?.scopes)?[...new Set(pending.scopes.filter(x=>['cards','categories','settings','history'].includes(x)))]:[];
+  const replaceScopes=(unclaimedFirstLogin||switchingAccounts)?[]:(Array.isArray(pending?.scopes)?[...new Set(pending.scopes.filter(x=>['cards','categories','settings','history'].includes(x)))]:[]);
   if(replaceScopes.length){
    const ok=confirm(`در این دستگاه عملیات «جایگزینی» انجام شده است. آیا می‌خواهی بخش‌های ${replaceScopes.join('، ')} در حساب ابری ${cloudUser.email||''} نیز دقیقاً با اطلاعات فعلی این دستگاه هماهنگ شوند؟ مواردی که در این دستگاه وجود ندارند از فضای ابری حذف خواهند شد.`);
    if(!ok){setSyncMessage('جایگزینی ابری لغو شد؛ اطلاعات محلی حفظ شده‌اند.');return;}
-  }
-  const initKey='lexirecall_cloud_initialized_'+userId;
-  const firstSync=localStorage.getItem(initKey)!=='1';
-  const remoteHasData=remoteCats.length>0||remoteCards.length>0||remoteLogs.length>0||!!settingsRes.data;
-  const localHasData=hasLocalLibrary();
-  if(firstSync&&localHasData){try{localStorage.setItem('lexirecall_premerge_backup_'+userId,JSON.stringify({savedAt:new Date().toISOString(),data:JSON.parse(JSON.stringify(data))}));}catch(e){}}
-  if(firstSync&&!remoteHasData&&localHasData&&!replaceScopes.length){
-   const choiceKey='lexirecall_first_sync_choice_'+userId;
-   if(localStorage.getItem(choiceKey)==='deferred'&&!manual){setSyncMessage('حساب ابری خالی است؛ اطلاعات محلی حفظ شده. برای انتقال، همگام‌سازی دستی را بزن.');return;}
-   const uploadLocal=confirm('حساب ابری هنوز خالی است، اما این دستگاه اطلاعات محلی دارد. آیا می‌خواهی این اطلاعات برای اولین بار به حساب منتقل شود؟');
-   if(!uploadLocal){localStorage.setItem(choiceKey,'deferred');setSyncMessage('اطلاعات محلی حفظ شد و چیزی به ابر ارسال نشد.');return;}
-   localStorage.removeItem(choiceKey);
   }
 
   // Load deletion markers from both places.
   const tombMap=new Map();let localTombs=[];
   try{localTombs=JSON.parse(localStorage.getItem('lexirecall_tombstones_v1')||'[]');}catch(e){}
-  [...remoteTombs,...localTombs.map(t=>({kind:t.kind,record_id:t.id,deleted_at_ms:t.deletedAt}))].forEach(t=>{
+  [...remoteTombs,...(discardLocalTombstones?[]:localTombs.map(t=>({kind:t.kind,record_id:t.id,deleted_at_ms:t.deletedAt})))].forEach(t=>{
    const k=t.kind+'|'+(t.record_id||t.id),stamp=Number(t.deleted_at_ms||t.deletedAt||0),old=tombMap.get(k);
    if(!old||stamp>old.deletedAt)tombMap.set(k,{kind:t.kind,id:t.record_id||t.id,deletedAt:stamp});
   });
@@ -383,7 +525,7 @@ async function syncCloud(manual=false){
    const local=catMap.get(row.id);
    if(!local){data.categories.push(incoming);catMap.set(row.id,incoming);}
    else{
-    const localStamp=Number(local.updatedAt||0),remoteWins=remoteStamp>localStamp;
+    const localStamp=Number(local.updatedAt||0),remoteWins=remoteStamp>0&&remoteStamp>=localStamp;
     const winner=remoteWins?incoming:local,other=remoteWins?local:incoming,subMap=new Map();
     for(const sub of [...other.subcategories,...winner.subcategories]){
      if(tombMap.has('subcategory|'+sub.id))continue;
@@ -402,7 +544,7 @@ async function syncCloud(manual=false){
    const incoming=normalizeCard(row.payload||{});incoming.updatedAt=remoteStamp||incoming.updatedAt;
    const local=cardMap.get(row.id);
    if(!local){data.cards.push(incoming);cardMap.set(row.id,incoming);}
-   else if(remoteStamp>Number(local.updatedAt||0)){const idx=data.cards.findIndex(x=>x.id===row.id);if(idx>=0)data.cards[idx]=incoming;cardMap.set(row.id,incoming);}
+   else if(remoteStamp>0&&remoteStamp>=Number(local.updatedAt||0)){const idx=data.cards.findIndex(x=>x.id===row.id);if(idx>=0)data.cards[idx]=incoming;cardMap.set(row.id,incoming);}
   }
 
   // Review history is append-only unless the user explicitly chose replacement.
@@ -412,18 +554,20 @@ async function syncCloud(manual=false){
    const k=`${h.id}|${h.at}|${h.rating}`;if(!tombMap.has('review|'+k)&&!tombMap.has('card|'+h.id)&&!logKeys.has(k)){data.history.push(h);logKeys.add(k);}
   }
 
-  // Settings are merged by their own timestamp.
+  // Merge settings field-by-field: daily goal and each practice set have independent timestamps.
   const settingsKey='lexirecall_settings_updated_at_'+userId;
   let localSettingsStamp=Number(localStorage.getItem(settingsKey)||localStorage.getItem('lexirecall_settings_updated_at')||0);
   const remoteSettingsStamp=settingsRes.data?.updated_at?new Date(settingsRes.data.updated_at).getTime():0;
   if(!localSettingsStamp&&JSON.stringify(data.settings)!==JSON.stringify(defaultData().settings))localSettingsStamp=now();
   let chosenSettingsStamp=replaceScopes.includes('settings')?now():Math.max(localSettingsStamp,remoteSettingsStamp);
-  if(!replaceScopes.includes('settings')&&settingsRes.data?.payload&&remoteSettingsStamp>localSettingsStamp)data.settings={...defaultData().settings,...settingsRes.data.payload};
-  else if(!settingsRes.data&&!localSettingsStamp)chosenSettingsStamp=now();
+  const remoteSettingsPayload=settingsRes.data?.payload||{};
+  if(replaceScopes.includes('settings'))data.settings={...defaultData().settings,...data.settings,practiceProgress:{}};
+  else data.settings=mergeSettingsByField(data.settings,remoteSettingsPayload,localSettingsStamp,remoteSettingsStamp);
+  if(!settingsRes.data&&!localSettingsStamp)chosenSettingsStamp=now();
   try{localStorage.setItem(settingsKey,String(chosenSettingsStamp));localStorage.setItem('lexirecall_settings_updated_at',String(chosenSettingsStamp));}catch(e){}
 
   localStorage.setItem('lexirecall_tombstones_v1',JSON.stringify([...tombMap.values()]));
-  suppressSettingsStamp=true;try{save();}finally{suppressSettingsStamp=false;}
+  suppressSettingsStamp=true;internalCloudWrite=true;try{save();}finally{suppressSettingsStamp=false;internalCloudWrite=false;}
   render();
 
   // Upsert current records BEFORE deleting stale cloud records. If an upsert fails,
@@ -431,10 +575,10 @@ async function syncCloud(manual=false){
   setSyncMessage('در حال ذخیره نسخه ادغام‌شده در فضای ابری…');
   const catRows=data.categories.map(c=>({user_id:userId,id:c.id,payload:c,updated_at_ms:Number(c.updatedAt)||now()}));
   const cardRows=data.cards.map(c=>({user_id:userId,id:c.id,payload:c,updated_at_ms:Number(c.updatedAt)||now()}));
-  if(catRows.length){const r=await sb.from('lr_categories').upsert(catRows,{onConflict:'user_id,id'});if(r.error)throw r.error;}
-  if(cardRows.length){const r=await sb.from('lr_cards').upsert(cardRows,{onConflict:'user_id,id'});if(r.error)throw r.error;}
+  await upsertInChunks(sb,'lr_categories',catRows,{onConflict:'user_id,id'});
+  await upsertInChunks(sb,'lr_cards',cardRows,{onConflict:'user_id,id'});
   const logRows=data.history.slice(-10000).map(h=>({user_id:userId,card_id:String(h.id),reviewed_at:new Date(h.at).toISOString(),rating:String(h.rating),payload:h}));
-  if(logRows.length){const r=await sb.from('lr_review_logs').upsert(logRows,{onConflict:'user_id,card_id,reviewed_at,rating',ignoreDuplicates:true});if(r.error)throw r.error;}
+  await upsertInChunks(sb,'lr_review_logs',logRows,{onConflict:'user_id,card_id,reviewed_at,rating',ignoreDuplicates:true});
   const settingsPayload={user_id:userId,payload:data.settings,updated_at:new Date(chosenSettingsStamp||now()).toISOString()};
   const sr=await sb.from('lr_user_settings').upsert(settingsPayload,{onConflict:'user_id'});if(sr.error)throw sr.error;
 
@@ -456,15 +600,18 @@ async function syncCloud(manual=false){
   }
   // Persist tombstones after successful data writes/deletes.
   const tombRows=[...tombMap.values()].map(t=>({user_id:userId,kind:t.kind,record_id:t.id,deleted_at_ms:t.deletedAt}));
-  if(tombRows.length){const tr=await sb.from('lr_tombstones').upsert(tombRows,{onConflict:'user_id,kind,record_id'});if(tr.error)throw tr.error;}
+  await upsertInChunks(sb,'lr_tombstones',tombRows,{onConflict:'user_id,kind,record_id'});
   if(replaceScopes.length)localStorage.removeItem('lexirecall_pending_cloud_replace_v1');
-  localStorage.setItem(initKey,'1');
-  setSyncMessage('همگام‌سازی انجام شد · '+new Date().toLocaleTimeString('fa-IR'));
-  showToast('اطلاعات محلی و ابری همگام شدند؛ موارد حذف‌شده نیز به دستگاه‌های دیگر منتقل شدند.');
+  localStorage.setItem(initKey,'1');localStorage.setItem('lexirecall_local_owner_v1',userId);
+  setSyncMessage((unclaimedFirstLogin?'کتابخانه حساب بارگذاری شد · ':'همگام‌سازی انجام شد · ')+new Date().toLocaleTimeString('fa-IR'));
+  showToast(unclaimedFirstLogin?'اطلاعات حساب بارگذاری شد؛ اطلاعات محلی قبلی جداگانه پشتیبان‌گیری شد و وارد حساب نشد.':'اطلاعات حساب همگام شدند؛ موارد حذف‌شده نیز به دستگاه‌های دیگر منتقل شدند.');
  }catch(err){
   console.error(err);setSyncMessage('خطا: '+(err.message||'ارتباط ناموفق'));
   showToast('همگام‌سازی کامل نشد. اطلاعات محلی حفظ شده‌اند؛ خطای نمایش‌داده‌شده را بررسی کن.');
- }finally{cloudBusy=false;}
+ }finally{
+  cloudBusy=false;
+  if(cloudSyncNeedsRun){cloudSyncNeedsRun=false;scheduleCloudSync();}
+ }
 }
 function recordTombstone(kind,id){
  try{const key='lexirecall_tombstones_v1',arr=JSON.parse(localStorage.getItem(key)||'[]'),stamp=now(),idx=arr.findIndex(t=>t.kind===kind&&t.id===id);if(idx>=0)arr[idx].deletedAt=stamp;else arr.push({kind,id,deletedAt:stamp});localStorage.setItem(key,JSON.stringify(arr));}catch(e){showToast('ثبت نشانگر حذف ناموفق بود؛ قبل از همگام‌سازی خروجی پشتیبان بگیر.');}
@@ -521,7 +668,7 @@ function dashboard(){
  <section class="dash-card dash-recent-card"><div class="dash-card-head"><div><span class="dash-eyebrow">RECENTLY ADDED</span><h3>آخرین واژه‌های ثبت‌شده</h3></div><button class="dash-link" data-action="goto-cards">مشاهده همه ←</button></div>${recent.length?`<div class="dash-recent-list">${recent.map(c=>`<div class="dash-recent-row"><div class="dash-word-avatar">${esc(String(c.word||'?').trim().slice(0,1).toUpperCase())}</div><div class="dash-recent-word"><b dir="ltr">${esc(c.word)}</b><span>${esc(c.meaning||'معنی فارسی ثبت نشده')} · ${esc(cardLocation(c))}</span></div><div class="dash-recent-actions"><button class="mini-btn" data-action="review-one" data-id="${esc(c.id)}">تمرین</button><button class="mini-btn" data-action="edit" data-id="${esc(c.id)}">ویرایش</button></div></div>`).join('')}</div>`:`<div class="dash-empty"><span>✦</span><b>کتابخانه‌ات هنوز خالی است</b><p>با ثبت چند واژه همراه با معنی و مثال، اولین مجموعه یادگیری‌ات را بساز.</p><button class="btn primary" data-action="goto-add">افزودن واژه</button></div>`}</section>`;
 }
 function categoriesView(){return `<div class="page-head"><div><h2>مدیریت دسته‌بندی‌ها</h2><p>دسته‌ها و درس‌ها را خودت بساز و اولویت هر دسته اصلی را تعیین کن.</p></div></div><div class="panel"><h3>ساخت دسته اصلی</h3><form id="categoryForm"><div class="fields"><div class="field"><label for="categoryName">نام دسته اصلی</label><input id="categoryName" required maxlength="80" placeholder="نام دلخواه دسته"></div><div class="field"><label for="categoryPriority">اولویت تمرین</label><select id="categoryPriority"><option value="High">بالا</option><option value="Medium" selected>متوسط</option><option value="Low">پایین</option></select></div></div><div class="form-actions"><button class="btn primary" type="submit">ساخت دسته</button></div></form></div><div class="panel"><h3>دسته‌ها و درس‌ها</h3>${data.categories.length?`<div class="list">${data.categories.map(cat=>`<div class="word-row" style="display:block"><div style="display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap"><div><b>📁 ${esc(cat.name)}</b> <span class="priority-tag">اولویت ${cat.priority==='High'?'بالا':cat.priority==='Low'?'پایین':'متوسط'}</span><div class="word-meta">${cat.subcategories.length} درس · ${data.cards.filter(c=>c.categoryId===cat.id).length} کارت</div></div><div class="row-actions"><button class="mini-btn" data-action="rename-category" data-id="${esc(cat.id)}">تغییر نام</button><button class="mini-btn" data-action="priority-category" data-id="${esc(cat.id)}">اولویت</button><button class="mini-btn" data-action="delete-category" data-id="${esc(cat.id)}">حذف</button></div></div><form class="subcategory-form" data-category="${esc(cat.id)}" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><input name="subcategoryName" required maxlength="80" placeholder="نام درس یا زیر‌دسته" style="flex:1;min-width:170px;border:1px solid var(--line);border-radius:9px;padding:9px"><button class="btn secondary" type="submit">+ افزودن درس</button></form>${cat.subcategories.map(sub=>`<div class="word-meta" style="display:flex;justify-content:space-between;align-items:center;background:#f7f9fc;padding:9px 11px;border-radius:9px;margin-top:7px"><span>📂 ${esc(sub.name)} · ${data.cards.filter(c=>c.subcategoryId===sub.id).length} کارت</span><span class="row-actions"><button class="mini-btn" data-action="import-into-subcategory" data-id="${esc(cat.id)}" data-subid="${esc(sub.id)}">واردکردن JSON به این درس</button><button class="mini-btn" data-action="rename-subcategory" data-id="${esc(cat.id)}" data-subid="${esc(sub.id)}">تغییر نام</button><button class="mini-btn" data-action="delete-subcategory" data-id="${esc(cat.id)}" data-subid="${esc(sub.id)}">حذف</button></span></div>`).join('')}</div>`).join('')}</div>`:`<div class="empty"><div class="emoji">🗂️</div><h3>هنوز دسته‌ای نساخته‌ای</h3><p>اولین دسته اصلی را از فرم بالا ایجاد کن و بعد درس‌هایش را اضافه کن.</p></div>`}</div>`;}
-function practiceView(){return `<div class="page-head"><div><h2>انتخاب مجموعه تمرین</h2><p>یک درس، یک دسته کامل یا چند درس از دسته‌های مختلف را انتخاب کن.</p></div></div>${data.categories.some(c=>c.subcategories.length)?`<div class="panel"><div class="toolbar"><button class="btn ghost" data-action="select-all-practice">انتخاب همه درس‌ها</button><button class="btn ghost" data-action="clear-practice">پاک‌کردن انتخاب</button><span class="chip">${selectedPracticeIds.length} درس انتخاب‌شده</span></div><div class="list">${data.categories.map(cat=>`<div class="word-row" style="display:block"><div style="display:flex;justify-content:space-between;align-items:center"><b>📁 ${esc(cat.name)}</b><span class="priority-tag">اولویت ${cat.priority==='High'?'بالا':cat.priority==='Low'?'پایین':'متوسط'}</span></div>${cat.subcategories.map(sub=>`<label style="display:flex;gap:9px;align-items:center;background:#f7f9fc;padding:9px 11px;border-radius:9px;margin-top:8px"><input type="checkbox" data-practice-id="${esc(sub.id)}" ${selectedPracticeIds.includes(sub.id)?'checked':''}><span style="flex:1">${esc(sub.name)}</span><span class="chip">${data.cards.filter(c=>c.subcategoryId===sub.id).length} کارت</span></label>`).join('')}<button class="mini-btn" style="margin-top:8px" data-action="select-category-practice" data-id="${esc(cat.id)}">انتخاب تمام درس‌های این دسته</button></div>`).join('')}</div><div class="form-actions"><button class="btn primary" data-action="start-selected-practice" ${selectedPracticeIds.length?'':'disabled'}>شروع تمرین انتخاب‌شده</button><button class="btn secondary" data-action="start-all-practice">تمرین تمام لغات</button></div><p class="small muted">در تمرین انتخابی، تمام کارت‌های درس‌های انتخاب‌شده نمایش داده می‌شوند؛ دسته‌های با اولویت بالاتر زودتر می‌آیند. زمان‌بندی مرور فاصله‌دار نیز به‌روزرسانی می‌شود.</p></div>`:`<div class="empty"><div class="emoji">📚</div><h3>هنوز درسی برای تمرین وجود ندارد</h3><p>ابتدا دسته و زیر‌دسته بساز و لغاتت را به آن‌ها اضافه کن.</p><button class="btn primary" data-action="goto-categories">مدیریت دسته‌ها</button></div>`}`;}
+function practiceView(){return `<div class="page-head"><div><h2>انتخاب مجموعه تمرین</h2><p>یک درس، یک دسته کامل یا چند درس از دسته‌های مختلف را انتخاب کن.</p></div></div>${data.categories.some(c=>c.subcategories.length)?`<div class="panel"><div class="toolbar"><button class="btn ghost" data-action="select-all-practice">انتخاب همه درس‌ها</button><button class="btn ghost" data-action="clear-practice">پاک‌کردن انتخاب</button><span class="chip">${selectedPracticeIds.length} درس انتخاب‌شده</span></div><div class="list">${data.categories.map(cat=>`<div class="word-row" style="display:block"><div style="display:flex;justify-content:space-between;align-items:center"><b>📁 ${esc(cat.name)}</b><span class="priority-tag">اولویت ${cat.priority==='High'?'بالا':cat.priority==='Low'?'پایین':'متوسط'}</span></div>${cat.subcategories.map(sub=>`<label style="display:flex;gap:9px;align-items:center;background:#f7f9fc;padding:9px 11px;border-radius:9px;margin-top:8px"><input type="checkbox" data-practice-id="${esc(sub.id)}" ${selectedPracticeIds.includes(sub.id)?'checked':''}><span style="flex:1">${esc(sub.name)}</span><span class="chip">${data.cards.filter(c=>c.subcategoryId===sub.id).length} کارت${practiceProgressLabel(sub.id)?` · ${esc(practiceProgressLabel(sub.id))}`:''}</span></label>`).join('')}<button class="mini-btn" style="margin-top:8px" data-action="select-category-practice" data-id="${esc(cat.id)}">انتخاب تمام درس‌های این دسته</button></div>`).join('')}</div><div class="form-actions"><button class="btn primary" data-action="start-selected-practice" ${selectedPracticeIds.length?'':'disabled'}>${selectedPracticeIds.length===1&&data.settings.practiceProgress?.[practiceKey(selectedPracticeIds)]?.status==='active'?'ادامه تمرین انتخاب‌شده':'شروع تمرین انتخاب‌شده'}</button><button class="btn secondary" data-action="start-all-practice">تمرین تمام لغات</button></div><p class="small muted">در تمرین انتخابی، تمام کارت‌های درس‌های انتخاب‌شده نمایش داده می‌شوند؛ دسته‌های با اولویت بالاتر زودتر می‌آیند. زمان‌بندی مرور فاصله‌دار نیز به‌روزرسانی می‌شود.</p></div>`:`<div class="empty"><div class="emoji">📚</div><h3>هنوز درسی برای تمرین وجود ندارد</h3><p>ابتدا دسته و زیر‌دسته بساز و لغاتت را به آن‌ها اضافه کن.</p><button class="btn primary" data-action="goto-categories">مدیریت دسته‌ها</button></div>`}`;}
 function reviewView(){
  const queue=dueCards();
  let c=data.cards.find(x=>x.id===reviewId&&(forceReview||Array.isArray(practiceQueueIds)||x.due<=now()));
@@ -565,19 +712,19 @@ function reviewView(){
    <div class="review-response-area"><label class="review-answer-label" for="typedAnswer">پاسخ خودت را قبل از دیدن جواب ثبت کن</label><input class="review-input" id="typedAnswer" autocomplete="off" placeholder="${activePracticeMode==='sentence'?'جمله انگلیسی خودت را بنویس…':'پاسخت را اینجا بنویس…'}" value="${esc(typedAnswer)}" ${revealed?'disabled':''}><div class="review-response-actions">${revealed?'':`<button class="btn primary review-reveal-button" data-action="reveal"><span>نمایش پاسخ</span><span aria-hidden="true">←</span></button>`}<span class="review-honesty-note">${revealed?'پاسخ را با یادآوری خودت مقایسه کن.':'حتی اگر مطمئن نیستی، ابتدا تلاش کن پاسخ را از حافظه بازیابی کنی.'}</span></div></div>
    ${revealed?`<div class="review-answer-panel"><div class="review-answer-heading"><span class="review-answer-check">✓</span><div><strong>پاسخ و نکات واژه</strong><small>جزئیات لازم برای یادگیری عمیق‌تر</small></div></div><div class="review-user-response"><span>پاسخ ثبت‌شده تو</span><strong>${esc(typedAnswer.trim()||'پاسخی ثبت نکردی')}</strong></div><div class="review-answer-core"><div class="answer-word">${esc(c.word)}</div>${c.phonetic?`<div class="phonetic">${esc(c.phonetic)}</div>`:''}<div class="answer-meaning">${esc(c.meaning||'—')}</div>${c.definition?`<p class="review-definition">${esc(c.definition)}</p>`:''}</div>${c.example?`<div class="review-detail-block"><span class="review-detail-label">مثال در متن</span><div class="example-en">${esc(c.example)}</div>${c.translation?`<div class="example-fa">${esc(c.translation)}</div>`:''}</div>`:''}${c.collocationsDetailed?.length?`<div class="review-detail-block"><span class="review-detail-label">ترکیب‌های مهم</span><ul>${c.collocationsDetailed.map(x=>`<li><span dir="ltr">${esc(x.phrase)}</span>${x.meaning_fa?' — '+esc(x.meaning_fa):''}</li>`).join('')}</ul></div>`:c.collocations?`<div class="review-detail-block"><span class="review-detail-label">ترکیب‌ها</span><p>${esc(c.collocations)}</p></div>`:''}${c.grammarPattern?`<div class="review-detail-block"><span class="review-detail-label">الگوی گرامری و حرف اضافه</span><p>${esc(c.grammarPattern)}</p></div>`:''}${c.wordFamily?.length?`<div class="review-detail-block"><span class="review-detail-label">خانواده کلمه</span><ul>${c.wordFamily.map(x=>`<li><span dir="ltr">${esc(x.word)}</span>${x.part_of_speech?' ('+esc(x.part_of_speech)+')':''}${x.meaning_fa?' — '+esc(x.meaning_fa):''}</li>`).join('')}</ul></div>`:''}${[['نکته کاربردی',c.usageNote],['یادآور ذهنی',c.memoryHook],['کاربرد در IELTS',c.ieltsUse],['اشتباه رایج',c.commonMistake],['اولویت یادگیری',c.priority],['یادداشت',c.notes]].filter(x=>x[1]).map(x=>`<div class="review-detail-block"><span class="review-detail-label">${x[0]}</span><p>${esc(x[1])}</p></div>`).join('')}<div class="review-self-check">حالا بر اساس میزان یادآوری واقعی خودت، یکی از گزینه‌های زیر را انتخاب کن.</div></div>`:''}
   </div>
-  ${revealed?`<div class="review-rating-area"><div class="review-rating-title">این واژه چقدر یادت بود؟</div><div class="grade-row review-grade-row"><button class="review-grade grade-again" data-grade="again"><strong>۱</strong><span>فراموش کردم</span><small>دوباره به‌زودی</small></button><button class="review-grade grade-hard" data-grade="hard"><strong>۲</strong><span>سخت بود</span><small>نیاز به تمرین</small></button><button class="review-grade grade-good" data-grade="good"><strong>۳</strong><span>یادم بود</span><small>یادآوری قابل قبول</small></button><button class="review-grade grade-easy" data-grade="easy"><strong>۴</strong><span>آسان بود</span><small>یادآوری سریع</small></button></div><div class="review-shortcuts">میانبر صفحه‌کلید: <kbd>1</kbd> فراموش · <kbd>2</kbd> سخت · <kbd>3</kbd> خوب · <kbd>4</kbd> آسان</div></div>`:`<div class="review-key-hint">برای نمایش پاسخ، دکمه بالا را بزن؛ بعد از آن می‌توانی با کلیدهای ۱ تا ۴ ارزیابی کنی.</div>`}
+  ${revealed?`<div class="review-rating-area"><div class="review-rating-title">این واژه چقدر یادت بود؟</div><div class="grade-row review-grade-row"><button class="review-grade grade-again" data-grade="again"><strong>۱</strong><span>فراموش کردم</span><small>${reviewPreviews[reviewId]?.again?formatReviewDelay(reviewPreviews[reviewId].again):"در حال محاسبه…"}</small></button><button class="review-grade grade-hard" data-grade="hard"><strong>۲</strong><span>سخت بود</span><small>${reviewPreviews[reviewId]?.hard?formatReviewDelay(reviewPreviews[reviewId].hard):"در حال محاسبه…"}</small></button><button class="review-grade grade-good" data-grade="good"><strong>۳</strong><span>یادم بود</span><small>${reviewPreviews[reviewId]?.good?formatReviewDelay(reviewPreviews[reviewId].good):"در حال محاسبه…"}</small></button><button class="review-grade grade-easy" data-grade="easy"><strong>۴</strong><span>آسان بود</span><small>${reviewPreviews[reviewId]?.easy?formatReviewDelay(reviewPreviews[reviewId].easy):"در حال محاسبه…"}</small></button></div><div class="review-shortcuts">میانبر صفحه‌کلید: <kbd>1</kbd> فراموش · <kbd>2</kbd> سخت · <kbd>3</kbd> خوب · <kbd>4</kbd> آسان</div></div>`:`<div class="review-key-hint">برای نمایش پاسخ، دکمه بالا را بزن؛ بعد از آن می‌توانی با کلیدهای ۱ تا ۴ ارزیابی کنی.</div>`}
   <div class="review-direction-row"><label for="reviewDirection">جهت مرور</label><select id="reviewDirection"><option value="fa-en" ${front?'selected':''}>فارسی به انگلیسی · تمرین تولیدی</option><option value="en-fa" ${!front?'selected':''}>انگلیسی به فارسی · تمرین دریافتی</option></select></div>
  </section>`;
 }
 function cardsView(){const cards=[...data.cards].sort((a,b)=>a.word.localeCompare(b.word));const filtered=cards.filter(c=>(c.word+' '+c.meaning+' '+c.definition+' '+c.tags).toLowerCase().includes(searchTerm.toLowerCase()));return `<div class="page-head"><div><h2>کتابخانه واژگان</h2><p>جست‌وجو، ویرایش و تمرین دستی کارت‌ها.</p></div><button class="btn primary" data-action="goto-add">+ کارت جدید</button></div><div class="toolbar"><input class="searchbox" id="searchTerm" placeholder="جست‌وجو در واژه، معنی، تعریف یا برچسب…" value="${esc(searchTerm)}"><span class="chip">${filtered.length} از ${cards.length} کارت</span></div>${filtered.length?`<div class="list">${filtered.map(c=>`<div class="word-row"><div class="word-main"><div><span class="word-title">${esc(c.word)}</span>${c.phonetic?` <span class="small muted">${esc(c.phonetic)}</span>`:''} ${c.interval>=21?'<span class="chip">تثبیت‌شده</span>':''} ${c.priority?`<span class="priority-tag">اولویت ${esc(c.priority==='High'?'بالا':c.priority==='Medium'?'متوسط':c.priority==='Low'?'پایین':c.priority)}</span>`:''}</div><div class="word-meta">${esc(c.meaning||'معنی ثبت نشده')} · ${esc(cardLocation(c))}${c.collocations?' · '+esc(c.collocations):''}</div><div class="word-meta">${c.due<=now()?'آماده مرور':'مرور بعدی: '+esc(dateText(c.due))}</div></div><div class="row-actions"><button class="mini-btn" data-action="review-one" data-id="${esc(c.id)}">تمرین</button><button class="mini-btn" data-action="edit" data-id="${esc(c.id)}">ویرایش</button><button class="mini-btn" data-action="delete" data-id="${esc(c.id)}">حذف</button></div></div>`).join('')}</div>`:`<div class="empty"><div class="emoji">🔎</div><h3>${cards.length?'چیزی پیدا نشد':'کتابخانه خالی است'}</h3><p>${cards.length?'عبارت جست‌وجو را تغییر بده.':'اولین کلمات را اضافه کن یا یک فهرست آماده را از بخش افزودن واژه وارد کن.'}</p><button class="btn primary" data-action="goto-add">افزودن کارت</button></div>`}`;}
 function addView(){const c=editId?data.cards.find(x=>x.id===editId):null;return `<div class="page-head"><div><h2>${c?'ویرایش فلش‌کارت':'افزودن واژه و عبارت'}</h2><p>کارت کوتاه و کاربردی بساز. برای آیلتس، عبارت‌های طبیعی و مثال‌های شخصی ارزش زیادی دارند.</p></div>${c?'<button class="btn ghost" data-action="cancel-edit">لغو ویرایش</button>':''}</div><div class="form-card" style="padding:22px"><form id="cardForm"><div class="fields"><div class="field"><label for="word">واژه یا عبارت انگلیسی *</label><input id="word" name="word" required maxlength="140" placeholder="e.g. petrified" value="${esc(c?.word||'')}"></div><div class="field"><label for="meaning">معنی فارسی *</label><input id="meaning" name="meaning" required maxlength="240" placeholder="مثلاً: وحشت‌زده" value="${esc(c?.meaning||'')}"></div><div class="field"><label for="categoryId">دسته اصلی *</label><select id="categoryId" name="categoryId" required><option value="">انتخاب دسته</option>${data.categories.map(x=>`<option value="${esc(x.id)}" ${c?.categoryId===x.id?'selected':''}>${esc(x.name)}</option>`).join('')}</select></div><div class="field"><label for="subcategoryId">زیر‌دسته / درس *</label><select id="subcategoryId" name="subcategoryId" required><option value="">${c?'انتخاب زیر‌دسته':'ابتدا دسته اصلی را انتخاب کن'}</option>${data.categories.flatMap(cat=>cat.subcategories.map(sub=>`<option value="${esc(sub.id)}" ${c?.subcategoryId===sub.id?'selected':''}>${esc(cat.name)} / ${esc(sub.name)}</option>`)).join('')}</select></div><div class="field"><label for="phonetic">تلفظ (اختیاری)</label><input id="phonetic" name="phonetic" maxlength="100" placeholder="/ˈpet.rɪ.faɪd/" value="${esc(c?.phonetic||'')}"></div><div class="field"><label for="pos">نقش دستوری</label><input id="pos" name="pos" maxlength="70" placeholder="adjective, verb, noun…" value="${esc(c?.pos||'')}"></div><div class="field full"><label for="definition">تعریف ساده انگلیسی</label><input id="definition" name="definition" maxlength="300" placeholder="extremely frightened" value="${esc(c?.definition||'')}"></div><div class="field full"><label for="example">مثال طبیعی انگلیسی</label><textarea id="example" name="example" maxlength="500" placeholder="I was petrified of speaking in front of the audience.">${esc(c?.example||'')}</textarea></div><div class="field full"><label for="translation">ترجمه مثال به فارسی</label><textarea id="translation" name="translation" maxlength="500" placeholder="از صحبت‌کردن جلوی حضار وحشت داشتم.">${esc(c?.translation||'')}</textarea></div><div class="field full"><label for="collocations">ترکیب‌ها و حروف اضافه مهم</label><input id="collocations" name="collocations" maxlength="300" placeholder="petrified of + noun / -ing" value="${esc(c?.collocations||'')}"></div><div class="field"><label for="tags">برچسب‌ها</label><input id="tags" name="tags" maxlength="150" placeholder="Speaking, emotions, IELTS" value="${esc(c?.tags||'')}"></div><div class="field"><label for="notes">نکته حافظه / اشتباه رایج</label><input id="notes" name="notes" maxlength="300" placeholder="نکته‌ای که کمک می‌کند به خاطر بسپاری" value="${esc(c?.notes||'')}"></div></div><div class="form-actions"><button class="btn primary" type="submit">${c?'ذخیره تغییرات':'افزودن فلش‌کارت'}</button><button class="btn ghost" type="button" data-action="clear-form">پاک‌کردن فرم</button></div></form></div><div class="panel"><h3>افزودن سریع چند کارت</h3><p class="small muted">هر خط یک کارت؛ ستون‌ها را با علامت <b>|</b> جدا کن. ترتیب: واژه | معنی فارسی | مثال انگلیسی | ترجمه مثال. سه ستون اول کافی است.</p><form id="bulkForm"><div class="fields" style="margin-bottom:12px"><div class="field"><label for="bulkCategoryId">دسته اصلی *</label><select id="bulkCategoryId" required><option value="">انتخاب دسته</option>${data.categories.map(x=>`<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}</select></div><div class="field"><label for="bulkSubcategoryId">زیر‌دسته / درس *</label><select id="bulkSubcategoryId" required><option value="">ابتدا دسته اصلی را انتخاب کن</option></select></div></div><div class="field"><label for="bulkText">فهرست واژگان</label><textarea id="bulkText" style="min-height:145px;direction:ltr;text-align:left" placeholder="petrified | وحشت‌زده | I was petrified of speaking in public. | از صحبت در جمع وحشت داشتم.&#10;down-to-earth | واقع‌بین و خاکی | She is very down-to-earth. | او بسیار خاکی و واقع‌بین است."></textarea></div><div class="form-actions"><button class="btn secondary" type="submit">ساخت کارت‌ها از فهرست</button><button class="btn ghost" type="button" data-action="insert-sample">قرار دادن نمونه</button></div></form></div>`;}
-function backupView(){return `<div class="page-head"><div><h2>پشتیبان و تنظیمات</h2><p>مهم‌ترین نکته: نسخه پشتیبان را مرتب بگیر تا واژگانت از بین نروند.</p></div></div><div class="panel"><h3>انتقال و پشتیبان‌گیری</h3><p class="small muted">نسخه محلی بدون حساب هم کار می‌کند؛ برای همگام‌سازی چنددستگاهی، حساب Supabase را پیکربندی کن. وقتی واژه‌ها را در چت برای من می‌فرستی، فایل JSON فلش‌کارت‌های کامل را هم می‌دهم؛ اینجا «واردکردن و ادغام JSON» را بزن و همان فایل را انتخاب کن.</p><div class="action-row" style="margin:14px 0"><button class="btn primary" data-action="export-json">دانلود پشتیبان کامل (JSON)</button><button class="btn secondary" data-action="export-csv">خروجی CSV برای Excel</button><button class="btn ghost" data-action="import-merge">واردکردن و ادغام JSON</button><button class="btn ghost" data-action="import-replace">واردکردن و جایگزینی JSON</button></div><div class="notice">ورود کارت آماده از ChatGPT: فایل JSON کارت‌ها را از چت دانلود کن، سپس «واردکردن و ادغام JSON» را بزن. گزینه «ادغام» کارت‌های فعلی را نگه می‌دارد و از واژه‌های تکراری جلوگیری می‌کند. فقط اگر واقعاً می‌خواهی کل کتابخانه فعلی پاک و با فایل جایگزین شود، از «جایگزینی» استفاده کن.</div><div class="notice warning" style="margin-top:10px">حذف داده‌های مرورگر یا استفاده از مرورگر/دستگاه دیگر ممکن است به داده‌های محلی دسترسی نداشته باشد. مرتب نسخه JSON بگیر و در پوشه‌ای امن نگه دار.</div></div><div class="panel"><h3>تنظیم تجربه یادگیری</h3><div class="settings-row"><div><label for="dailyGoal">هدف مرور روزانه</label><div class="small muted">هدف پیشنهادی شروع: ۱۰ کارت در روز</div></div><select id="dailyGoal"><option value="5" ${data.settings.dailyGoal===5?'selected':''}>۵ کارت</option><option value="10" ${data.settings.dailyGoal===10?'selected':''}>۱۰ کارت</option><option value="15" ${data.settings.dailyGoal===15?'selected':''}>۱۵ کارت</option><option value="20" ${data.settings.dailyGoal===20?'selected':''}>۲۰ کارت</option><option value="30" ${data.settings.dailyGoal===30?'selected':''}>۳۰ کارت</option></select></div><div class="settings-row"><div><label for="settingDirection">جهت پیش‌فرض مرور</label><div class="small muted">برای تمرین تولیدی و Speaking، فارسی ← انگلیسی پیشنهاد می‌شود.</div></div><select id="settingDirection"><option value="fa-en" ${data.settings.reviewDirection==='fa-en'?'selected':''}>فارسی ← انگلیسی</option><option value="en-fa" ${data.settings.reviewDirection==='en-fa'?'selected':''}>انگلیسی ← فارسی</option></select></div></div><div class="panel"><h3>نحوه زمان‌بندی مرور</h3><p class="small muted">برنامه از الگوریتم ساده‌شده مرور فاصله‌دار استفاده می‌کند. رتبه «آسان» فاصله بیشتری ایجاد می‌کند؛ «سخت» فاصله را کمتر افزایش می‌دهد؛ «فراموش کردم» کارت را برای مرور مجدد در حدود ۱۰ دقیقه بعد زمان‌بندی می‌کند. این یک زمان‌بندی سبک و محلی است، نه سرویس ابری همگام‌شده.</p><hr class="divider"><h3 style="color:#a72e2e">مدیریت داده‌ها</h3><button class="btn danger" data-action="delete-all">حذف همه کارت‌ها و سابقه مرور</button></div>`;}
+function backupView(){return `<div class="page-head"><div><h2>پشتیبان و تنظیمات</h2><p>مهم‌ترین نکته: نسخه پشتیبان را مرتب بگیر تا واژگانت از بین نروند.</p></div></div><div class="panel"><h3>انتقال و پشتیبان‌گیری</h3><p class="small muted">نسخه محلی بدون حساب هم کار می‌کند؛ برای همگام‌سازی چنددستگاهی، حساب Supabase را پیکربندی کن. وقتی واژه‌ها را در چت برای من می‌فرستی، فایل JSON فلش‌کارت‌های کامل را هم می‌دهم؛ اینجا «واردکردن و ادغام JSON» را بزن و همان فایل را انتخاب کن.</p><div class="action-row" style="margin:14px 0"><button class="btn primary" data-action="export-json">دانلود پشتیبان کامل (JSON)</button><button class="btn secondary" data-action="export-csv">خروجی CSV برای Excel</button><button class="btn ghost" data-action="import-merge">واردکردن و ادغام JSON</button><button class="btn ghost" data-action="import-replace">واردکردن و جایگزینی JSON</button></div><div class="notice">ورود کارت آماده از ChatGPT: فایل JSON کارت‌ها را از چت دانلود کن، سپس «واردکردن و ادغام JSON» را بزن. گزینه «ادغام» کارت‌های فعلی را نگه می‌دارد و از واژه‌های تکراری جلوگیری می‌کند. فقط اگر واقعاً می‌خواهی کل کتابخانه فعلی پاک و با فایل جایگزین شود، از «جایگزینی» استفاده کن.</div><div class="notice warning" style="margin-top:10px">حذف داده‌های مرورگر یا استفاده از مرورگر/دستگاه دیگر ممکن است به داده‌های محلی دسترسی نداشته باشد. مرتب نسخه JSON بگیر و در پوشه‌ای امن نگه دار.</div></div><div class="panel"><h3>تنظیم تجربه یادگیری</h3><div class="settings-row"><div><label for="dailyGoal">هدف مرور روزانه</label><div class="small muted">هدف پیشنهادی شروع: ۱۰ کارت در روز</div></div><input id="dailyGoal" type="number" min="1" max="500" step="1" value="${data.settings.dailyGoal}" inputmode="numeric" aria-label="هدف مرور روزانه به تعداد کارت"></div><div class="settings-row"><div><label for="settingDirection">جهت پیش‌فرض مرور</label><div class="small muted">برای تمرین تولیدی و Speaking، فارسی ← انگلیسی پیشنهاد می‌شود.</div></div><select id="settingDirection"><option value="fa-en" ${data.settings.reviewDirection==='fa-en'?'selected':''}>فارسی ← انگلیسی</option><option value="en-fa" ${data.settings.reviewDirection==='en-fa'?'selected':''}>انگلیسی ← فارسی</option></select></div></div><div class="panel"><h3>نحوه زمان‌بندی مرور</h3><p class="small muted">برنامه از الگوریتم ساده‌شده مرور فاصله‌دار استفاده می‌کند. رتبه «آسان» فاصله بیشتری ایجاد می‌کند؛ «سخت» فاصله را کمتر افزایش می‌دهد؛ «فراموش کردم» کارت را برای مرور مجدد در حدود ۱۰ دقیقه بعد زمان‌بندی می‌کند. این یک زمان‌بندی سبک و محلی است، نه سرویس ابری همگام‌شده.</p><hr class="divider"><h3 style="color:#a72e2e">مدیریت داده‌ها</h3><button class="btn danger" data-action="delete-all">حذف همه کارت‌ها و سابقه مرور</button></div>`;}
 function render(){navRender();const views={dashboard,categories:categoriesView,practice:practiceView,review:reviewView,cards:cardsView,add:addView,backup:backupView,account:accountView};$('#view').innerHTML=views[tab]();}
 function go(t){tab=t;if(t!=='add')editId=null;render();window.scrollTo({top:0,behavior:'smooth'});}
 function makeCard(obj){return normalizeCard({...obj,id:uid(),createdAt:now(),due:now(),interval:0,ease:2.5,reps:0,lapses:0,lastReviewed:0});}
 async function grade(id,rating){
 if(grading)return;
-const c=data.cards.find(x=>x.id===id);if(!c)return;
+const c=data.cards.find(x=>x.id===id);if(!c)return;delete reviewPreviews[id];
 const responseText=String(typedAnswer||'').trim(),responseMode=activePracticeMode;
 grading=true;
 try{
@@ -593,7 +740,7 @@ try{
   c.lastReviewed=nowDate.getTime();
   data.history.push({id:c.id,at:nowDate.getTime(),rating,fsrs:true,scheduledDays:c.interval,practiceMode:responseMode,response:responseText,word:c.word});
   if(data.history.length>10000)data.history=data.history.slice(-10000);
-  save();sessionReviewed++;forceReview=false;
+  savePracticeProgress(id);save();sessionReviewed++;forceReview=false;
   if(Array.isArray(practiceQueueIds))practiceQueueIds=practiceQueueIds.filter(x=>x!==id);
   const next=dueCards().find(x=>x.id!==id);reviewId=next?.id||null;revealed=false;typedAnswer='';render();
   if(!next)showToast('عالی! همه کارت‌های این جلسه بررسی شدند.');
@@ -607,7 +754,7 @@ try{
  else{c.interval=c.reps===0?3:Math.max(4,Math.round((c.interval||1)*(c.ease||2.5)*1.3));c.reps=(c.reps||0)+1;c.ease=Math.min(3.2,(c.ease||2.5)+.15);c.due=t+c.interval*86400000;}
  c.lastReviewed=t;c.fsrsCard=null;c.schedulerMode='fallback';data.history.push({id:c.id,at:t,rating,offlineFallback:true,practiceMode:responseMode,response:responseText,word:c.word});
  if(data.history.length>10000)data.history=data.history.slice(-10000);
- save();sessionReviewed++;forceReview=false;
+ savePracticeProgress(id);save();sessionReviewed++;forceReview=false;
  if(Array.isArray(practiceQueueIds))practiceQueueIds=practiceQueueIds.filter(x=>x!==id);
  const next=dueCards().find(x=>x.id!==id);reviewId=next?.id||null;revealed=false;typedAnswer='';render();
  showToast('مرور آفلاین با زمان‌بندی جایگزین ثبت شد؛ برای FSRS-7 اتصال اینترنت را فعال کن.');
@@ -644,7 +791,7 @@ function readImport(file,mode,target=null){
     if(effectiveMode==='replace')data.categories=parsed.categories.map(c=>{const cat=normalizeCategory(c);cat.updatedAt=stamp;cat.subcategories=cat.subcategories.map(sub=>({...sub,updatedAt:stamp}));return cat;});
     else for(const rawCat of parsed.categories){const incomingCat=normalizeCategory(rawCat);let existing=data.categories.find(x=>x.id===incomingCat.id)||data.categories.find(x=>x.name.toLowerCase()===incomingCat.name.toLowerCase());if(!existing)data.categories.push(incomingCat);else{for(const sub of incomingCat.subcategories)if(!existing.subcategories.some(y=>y.id===sub.id||y.name.toLowerCase()===sub.name.toLowerCase()))existing.subcategories.push(sub);existing.updatedAt=stamp;}}
    }
-   if(!target&&parsed.settings&&effectiveMode==='replace')data.settings={dailyGoal:Number(parsed.settings.dailyGoal)||10,reviewDirection:parsed.settings.reviewDirection==='en-fa'?'en-fa':'fa-en'};
+   if(!target&&parsed.settings&&effectiveMode==='replace')data.settings={...defaultData().settings,dailyGoal:Number(parsed.settings.dailyGoal)||10,reviewDirection:parsed.settings.reviewDirection==='en-fa'?'en-fa':'fa-en',dailyGoalUpdatedAt:now()};
    if(!target&&Array.isArray(parsed.history)&&effectiveMode==='replace')data.history=parsed.history;
    save(effectiveMode==='replace'&&!target);
    if(effectiveMode==='replace'&&!target){
@@ -660,10 +807,34 @@ function readImport(file,mode,target=null){
 }
 $('#view').addEventListener('submit',e=>{if(e.target.id==='authForm'){e.preventDefault();authSubmit(false);}});
 $('#nav').addEventListener('click',e=>{const b=e.target.closest('[data-tab]');if(b)go(b.dataset.tab);});
-$('#view').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const act=b.dataset.action;if(act){switch(act){case'mode-flashcard':activePracticeMode='flashcard';revealed=false;render();break;case'mode-cloze':activePracticeMode='cloze';revealed=false;render();break;case'mode-sentence':activePracticeMode='sentence';revealed=false;render();break;case'signup':authSubmit(true);break;case'signout':signOut();break;case'sync-now':syncCloud(true);break;case'goto-account':go('account');break;case'goto-dashboard':reviewId=null;forceReview=false;revealed=false;typedAnswer='';practiceQueueIds=null;activePracticeIds=null;go('dashboard');break;case'goto-review':reviewId=null;forceReview=false;revealed=false;typedAnswer='';activePracticeIds=null;practiceQueueIds=null;sessionReviewed=0;reviewSessionTotal=dueCards().length;go('review');break;case'goto-practice':go('practice');break;case'goto-categories':go('categories');break;case'select-all-practice':selectedPracticeIds=data.categories.flatMap(x=>x.subcategories.map(y=>y.id));render();break;case'clear-practice':selectedPracticeIds=[];render();break;case'select-category-practice':{const cat=categoryById(b.dataset.id);if(cat){selectedPracticeIds=[...new Set([...selectedPracticeIds,...cat.subcategories.map(x=>x.id)])];render();}break;}case'start-selected-practice':{const chosen=data.cards.filter(c=>selectedPracticeIds.includes(c.subcategoryId));const rank={High:0,Medium:1,Low:2};chosen.sort((a,b)=>(rank[categoryById(a.categoryId)?.priority]??1)-(rank[categoryById(b.categoryId)?.priority]??1));practiceQueueIds=chosen.map(c=>c.id);activePracticeIds=[...selectedPracticeIds];reviewId=null;forceReview=false;revealed=false;typedAnswer='';sessionReviewed=0;reviewSessionTotal=chosen.length;go('review');break;}case'start-all-practice':practiceQueueIds=data.cards.map(c=>c.id);activePracticeIds=null;reviewId=null;forceReview=false;revealed=false;typedAnswer='';sessionReviewed=0;reviewSessionTotal=data.cards.length;go('review');break;case'import-into-subcategory':{const cat=categoryById(b.dataset.id),sub=subcategoryById(cat,b.dataset.subid);if(cat&&sub){importTarget={categoryId:cat.id,subcategoryId:sub.id};importMode='merge';$('#importFile').click();}break;}case'rename-category':{const cat=categoryById(b.dataset.id);if(cat){const v=prompt('نام جدید دسته:',cat.name);if(v&&v.trim()){cat.name=v.trim();save();render();}}break;}case'priority-category':{const cat=categoryById(b.dataset.id);if(cat){const v=prompt('اولویت: High / Medium / Low',cat.priority);if(['High','Medium','Low'].includes(v)){cat.priority=v;save();render();}}break;}case'delete-category':{const cat=categoryById(b.dataset.id);if(cat&&confirm(`دسته «${cat.name}» حذف شود؟ کارت‌هایش بدون دسته باقی می‌مانند.`)){recordTombstone('category',cat.id);data.cards.forEach(c=>{if(c.categoryId===cat.id){c.categoryId='';c.subcategoryId='';}});data.categories=data.categories.filter(x=>x.id!==cat.id);save();render();}break;}case'rename-subcategory':{const cat=categoryById(b.dataset.id),sub=subcategoryById(cat,b.dataset.subid);if(sub){const v=prompt('نام جدید درس:',sub.name);if(v&&v.trim()){sub.name=v.trim();save();render();}}break;}case'delete-subcategory':{const cat=categoryById(b.dataset.id),sub=subcategoryById(cat,b.dataset.subid);if(sub&&confirm(`درس «${sub.name}» حذف شود؟ کارت‌های آن بدون دسته باقی می‌مانند.`)){recordTombstone('subcategory',sub.id);data.cards.forEach(c=>{if(c.subcategoryId===sub.id){c.categoryId='';c.subcategoryId='';}});cat.subcategories=cat.subcategories.filter(x=>x.id!==sub.id);selectedPracticeIds=selectedPracticeIds.filter(x=>x!==sub.id);save();render();}break;}case'goto-add':editId=null;go('add');break;case'goto-cards':go('cards');break;case'goto-backup':go('backup');break;case'reveal':revealed=true;render();break;case'edit':editCard(b.dataset.id);break;case'cancel-edit':editId=null;go('cards');break;case'clear-form':$('#cardForm')?.reset();break;case'insert-sample':$('#bulkText').value='petrified | وحشت‌زده | I was petrified of speaking in public. | از صحبت در جمع وحشت داشتم.\ndown-to-earth | خاکی و واقع‌بین | She is very down-to-earth. | او خیلی خاکی و واقع‌بین است.\npeople person | فرد اجتماعی و مردم‌دار | He is a real people person. | او واقعاً فردی اجتماعی و مردم‌دار است.';break;case'review-one':reviewId=b.dataset.id;forceReview=true;revealed=false;typedAnswer='';sessionReviewed=0;reviewSessionTotal=1;practiceQueueIds=[b.dataset.id];go('review');break;case'delete':delCard(b.dataset.id);break;case'export-json':exportJSON();break;case'export-csv':exportCSV();break;case'import-merge':importMode='merge';$('#importFile').click();break;case'import-replace':importMode='replace';$('#importFile').click();break;case'delete-all':if(confirm('همه کارت‌ها، دسته‌ها و سابقه مرور از این دستگاه حذف شوند؟ برای حذف آن‌ها از حساب ابری نیز باید بعداً همگام‌سازی را تأیید کنی. ابتدا نسخه پشتیبان بگیر.')){const stamp=now();data.cards.forEach(c=>recordTombstone('card',c.id));data.categories.forEach(c=>{recordTombstone('category',c.id);c.subcategories.forEach(sub=>recordTombstone('subcategory',sub.id));});data.history.forEach(h=>recordTombstone('review',`${h.id}|${h.at}|${h.rating}`));data=defaultData();save();localStorage.setItem('lexirecall_pending_cloud_replace_v1',JSON.stringify({scopes:['cards','categories','history'],createdAt:stamp,source:'delete-all'}));reviewId=null;go('dashboard');showToast('اطلاعات محلی حذف شدند؛ برای اعمال حذف در فضای ابری، همگام‌سازی را اجرا و تأیید کن.');}break;}return;}if(b.dataset.grade)grade(reviewId,b.dataset.grade);});
+$('#view').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const act=b.dataset.action;if(act){switch(act){case'mode-flashcard':activePracticeMode='flashcard';revealed=false;render();break;case'mode-cloze':activePracticeMode='cloze';revealed=false;render();break;case'mode-sentence':activePracticeMode='sentence';revealed=false;render();break;case'signup':authSubmit(true);break;case'signout':signOut();break;case'sync-now':syncCloud(true);break;case'goto-account':go('account');break;case'goto-dashboard':reviewId=null;forceReview=false;revealed=false;typedAnswer='';practiceQueueIds=null;activePracticeIds=null;activePracticeKey=null;go('dashboard');break;case'goto-review':reviewId=null;forceReview=false;revealed=false;typedAnswer='';activePracticeIds=null;activePracticeKey=null;practiceQueueIds=null;sessionReviewed=0;reviewSessionTotal=dueCards().length;go('review');break;case'goto-practice':go('practice');break;case'goto-categories':go('categories');break;case'select-all-practice':selectedPracticeIds=data.categories.flatMap(x=>x.subcategories.map(y=>y.id));render();break;case'clear-practice':selectedPracticeIds=[];render();break;case'select-category-practice':{const cat=categoryById(b.dataset.id);if(cat){selectedPracticeIds=[...new Set([...selectedPracticeIds,...cat.subcategories.map(x=>x.id)])];render();}break;}case'start-selected-practice':{
+ const ids=[...new Set(selectedPracticeIds)],key=practiceKey(ids),saved=data.settings.practiceProgress?.[key];
+ let remaining=[];
+ if(saved?.status==='active'&&Array.isArray(saved.remainingIds)){
+  remaining=saved.remainingIds.filter(id=>data.cards.some(c=>c.id===id));
+  if(!remaining.length&&saved.completedIds?.length){saved.status='completed';}
+ }
+ if(saved?.status==='completed'){
+  if(!confirm('این مجموعه قبلاً کامل شده است. آیا می‌خواهی یک جلسه جدید از ابتدا شروع کنی؟'))break;
+  saved.status='active';saved.completedIds=[];saved.remainingIds=[];saved.resetAt=now();
+ }
+ if(!remaining.length){
+  const chosen=data.cards.filter(c=>ids.includes(c.subcategoryId));
+  const rank={High:0,Medium:1,Low:2};
+  chosen.sort((a,b)=>(rank[categoryById(a.categoryId)?.priority]??1)-(rank[categoryById(b.categoryId)?.priority]??1));
+  remaining=chosen.map(c=>c.id);
+  data.settings.practiceProgress={...(data.settings.practiceProgress||{}),[key]:{subcategoryIds:ids,completedIds:[],remainingIds:remaining,mode:'flashcard',status:remaining.length?'active':'completed',resetAt:Number(saved?.resetAt)||0,updatedAt:now()}};
+  save();
+ }
+ activePracticeKey=key;activePracticeIds=ids;practiceQueueIds=remaining;
+ const progress=data.settings.practiceProgress[key];activePracticeMode=progress?.mode||'flashcard';
+ reviewId=null;forceReview=false;revealed=false;typedAnswer='';
+ sessionReviewed=progress?.completedIds?.length||0;reviewSessionTotal=sessionReviewed+remaining.length;
+ go('review');break;
+}case'start-all-practice':activePracticeKey=null;practiceQueueIds=data.cards.map(c=>c.id);activePracticeIds=null;reviewId=null;forceReview=false;revealed=false;typedAnswer='';sessionReviewed=0;reviewSessionTotal=data.cards.length;go('review');break;case'import-into-subcategory':{const cat=categoryById(b.dataset.id),sub=subcategoryById(cat,b.dataset.subid);if(cat&&sub){importTarget={categoryId:cat.id,subcategoryId:sub.id};importMode='merge';$('#importFile').click();}break;}case'rename-category':{const cat=categoryById(b.dataset.id);if(cat){const v=prompt('نام جدید دسته:',cat.name);if(v&&v.trim()){cat.name=v.trim();save();render();}}break;}case'priority-category':{const cat=categoryById(b.dataset.id);if(cat){const v=prompt('اولویت: High / Medium / Low',cat.priority);if(['High','Medium','Low'].includes(v)){cat.priority=v;save();render();}}break;}case'delete-category':{const cat=categoryById(b.dataset.id);if(cat&&confirm(`دسته «${cat.name}» حذف شود؟ کارت‌هایش بدون دسته باقی می‌مانند.`)){recordTombstone('category',cat.id);data.cards.forEach(c=>{if(c.categoryId===cat.id){c.categoryId='';c.subcategoryId='';}});data.categories=data.categories.filter(x=>x.id!==cat.id);save();render();}break;}case'rename-subcategory':{const cat=categoryById(b.dataset.id),sub=subcategoryById(cat,b.dataset.subid);if(sub){const v=prompt('نام جدید درس:',sub.name);if(v&&v.trim()){sub.name=v.trim();save();render();}}break;}case'delete-subcategory':{const cat=categoryById(b.dataset.id),sub=subcategoryById(cat,b.dataset.subid);if(sub&&confirm(`درس «${sub.name}» حذف شود؟ کارت‌های آن بدون دسته باقی می‌مانند.`)){recordTombstone('subcategory',sub.id);data.cards.forEach(c=>{if(c.subcategoryId===sub.id){c.categoryId='';c.subcategoryId='';}});cat.subcategories=cat.subcategories.filter(x=>x.id!==sub.id);selectedPracticeIds=selectedPracticeIds.filter(x=>x!==sub.id);save();render();}break;}case'goto-add':editId=null;go('add');break;case'goto-cards':go('cards');break;case'goto-backup':go('backup');break;case'reveal':revealed=true;render();{const c=data.cards.find(x=>x.id===reviewId);if(c)calculateReviewPreviews(c);}break;case'edit':editCard(b.dataset.id);break;case'cancel-edit':editId=null;go('cards');break;case'clear-form':$('#cardForm')?.reset();break;case'insert-sample':$('#bulkText').value='petrified | وحشت‌زده | I was petrified of speaking in public. | از صحبت در جمع وحشت داشتم.\ndown-to-earth | خاکی و واقع‌بین | She is very down-to-earth. | او خیلی خاکی و واقع‌بین است.\npeople person | فرد اجتماعی و مردم‌دار | He is a real people person. | او واقعاً فردی اجتماعی و مردم‌دار است.';break;case'review-one':activePracticeKey=null;reviewId=b.dataset.id;forceReview=true;revealed=false;typedAnswer='';sessionReviewed=0;reviewSessionTotal=1;practiceQueueIds=[b.dataset.id];go('review');break;case'delete':delCard(b.dataset.id);break;case'export-json':exportJSON();break;case'export-csv':exportCSV();break;case'import-merge':importMode='merge';$('#importFile').click();break;case'import-replace':importMode='replace';$('#importFile').click();break;case'delete-all':if(confirm('همه کارت‌ها، دسته‌ها و سابقه مرور از این دستگاه حذف شوند؟ برای حذف آن‌ها از حساب ابری نیز باید بعداً همگام‌سازی را تأیید کنی. ابتدا نسخه پشتیبان بگیر.')){const stamp=now();data.cards.forEach(c=>recordTombstone('card',c.id));data.categories.forEach(c=>{recordTombstone('category',c.id);c.subcategories.forEach(sub=>recordTombstone('subcategory',sub.id));});data.history.forEach(h=>recordTombstone('review',`${h.id}|${h.at}|${h.rating}`));data=defaultData();save();localStorage.setItem('lexirecall_pending_cloud_replace_v1',JSON.stringify({scopes:['cards','categories','history'],createdAt:stamp,source:'delete-all'}));reviewId=null;go('dashboard');showToast('اطلاعات محلی حذف شدند؛ برای اعمال حذف در فضای ابری، همگام‌سازی را اجرا و تأیید کن.');}break;}return;}if(b.dataset.grade)grade(reviewId,b.dataset.grade);});
 $('#view').addEventListener('submit',e=>{if(e.target.id==='categoryForm'){e.preventDefault();const name=$('#categoryName').value.trim();if(!name)return;if(data.categories.some(x=>x.name.toLowerCase()===name.toLowerCase())){showToast('این دسته قبلاً وجود دارد.');return;}data.categories.push(normalizeCategory({name,priority:$('#categoryPriority').value,subcategories:[]}));save();render();showToast('دسته اصلی ساخته شد.');return;}if(e.target.classList.contains('subcategory-form')){e.preventDefault();const cat=categoryById(e.target.dataset.category),name=e.target.elements.subcategoryName.value.trim();if(!cat||!name)return;if(cat.subcategories.some(x=>x.name.toLowerCase()===name.toLowerCase())){showToast('این درس قبلاً وجود دارد.');return;}cat.subcategories.push({id:uid(),name,updatedAt:now()});save();render();showToast('درس اضافه شد.');return;}if(e.target.id==='cardForm'){e.preventDefault();const f=new FormData(e.target),obj={};for(const k of ['word','meaning','phonetic','pos','definition','example','translation','collocations','notes','tags','categoryId','subcategoryId'])obj[k]=String(f.get(k)||'').trim();const selectedCat=categoryById(obj.categoryId);if(!obj.word||!obj.meaning){showToast('واژه و معنی فارسی لازم هستند.');return;}if(!selectedCat||!subcategoryById(selectedCat,obj.subcategoryId)){showToast('برای هر کارت یک دسته و درس انتخاب کن.');return;}if(editId){const old=data.cards.find(c=>c.id===editId);if(old){Object.assign(old,obj);save();showToast('تغییرات ذخیره شد.');}editId=null;tab='cards';render();}else{data.cards.push(makeCard(obj));save();e.target.reset();showToast('فلش‌کارت اضافه شد.');render();}return;}if(e.target.id==='bulkForm'){e.preventDefault();const raw=$('#bulkText').value.trim();const bulkCat=categoryById($('#bulkCategoryId').value),bulkSub=subcategoryById(bulkCat,$('#bulkSubcategoryId').value);if(!bulkCat||!bulkSub){showToast('برای فهرست، دسته و درس را انتخاب کن.');return;}if(!raw){showToast('ابتدا فهرست واژگان را وارد کن.');return;}const lines=raw.split(/\r?\n/).filter(x=>x.trim());const made=[];for(const line of lines){const parts=line.split('|').map(x=>x.trim());if(!parts[0]||!parts[1])continue;made.push(makeCard({word:parts[0],meaning:parts[1],example:parts[2]||'',translation:parts[3]||'',categoryId:bulkCat.id,subcategoryId:bulkSub.id}));}if(!made.length){showToast('هیچ خط معتبری پیدا نشد؛ هر خط باید حداقل واژه و معنی داشته باشد.');return;}const existing=new Set(data.cards.map(c=>c.word.trim().toLowerCase()));const fresh=[];for(const c of made){const k=c.word.trim().toLowerCase();if(!existing.has(k)){fresh.push(c);existing.add(k);}}data.cards.push(...fresh);save();$('#bulkText').value='';render();showToast(`${fresh.length} کارت اضافه شد؛ ${made.length-fresh.length} مورد تکراری نادیده گرفته شد.`);}});
 $('#view').addEventListener('input',e=>{if(e.target.id==='searchTerm'){const v=e.target.value;const start=e.target.selectionStart;searchTerm=v;const pos=start;render();const el=$('#searchTerm');el.focus();el.setSelectionRange(pos,pos);}if(e.target.id==='typedAnswer')typedAnswer=e.target.value;});
-$('#view').addEventListener('change',e=>{if(e.target.matches('[data-practice-id]')){const id=e.target.dataset.practiceId;if(e.target.checked){if(!selectedPracticeIds.includes(id))selectedPracticeIds.push(id);}else selectedPracticeIds=selectedPracticeIds.filter(x=>x!==id);render();return;}if(e.target.id==='categoryId'||e.target.id==='bulkCategoryId'){const cat=categoryById(e.target.value),targetId=e.target.id==='categoryId'?'subcategoryId':'bulkSubcategoryId',sel=$('#'+targetId);if(sel)sel.innerHTML='<option value="">انتخاب درس</option>'+(cat?cat.subcategories.map(x=>`<option value="${esc(x.id)}">${esc(x.name)}</option>`).join(''):'');return;}if(e.target.id==='reviewDirection'){data.settings.reviewDirection=e.target.value;save();render();}if(e.target.id==='dailyGoal'){data.settings.dailyGoal=Number(e.target.value)||10;save();render();showToast('هدف روزانه ذخیره شد.');}if(e.target.id==='settingDirection'){data.settings.reviewDirection=e.target.value;save();render();showToast('جهت مرور ذخیره شد.');}});
+$('#view').addEventListener('change',e=>{if(e.target.matches('[data-practice-id]')){const id=e.target.dataset.practiceId;if(e.target.checked){if(!selectedPracticeIds.includes(id))selectedPracticeIds.push(id);}else selectedPracticeIds=selectedPracticeIds.filter(x=>x!==id);render();return;}if(e.target.id==='categoryId'||e.target.id==='bulkCategoryId'){const cat=categoryById(e.target.value),targetId=e.target.id==='categoryId'?'subcategoryId':'bulkSubcategoryId',sel=$('#'+targetId);if(sel)sel.innerHTML='<option value="">انتخاب درس</option>'+(cat?cat.subcategories.map(x=>`<option value="${esc(x.id)}">${esc(x.name)}</option>`).join(''):'');return;}if(e.target.id==='reviewDirection'){data.settings.reviewDirection=e.target.value;save();render();}if(e.target.id==='dailyGoal'){data.settings.dailyGoal=Math.min(500,Math.max(1,Math.round(Number(e.target.value)||10)));data.settings.dailyGoalUpdatedAt=now();save();render();showToast('هدف روزانه ذخیره شد و برای همگام‌سازی ثبت شد.');}if(e.target.id==='settingDirection'){data.settings.reviewDirection=e.target.value;save();render();showToast('جهت مرور ذخیره شد.');}});
 $('#importFile').addEventListener('change',e=>{const file=e.target.files?.[0],target=importTarget;importTarget=null;if(file)readImport(file,importMode,target);e.target.value='';});
 document.addEventListener('keydown',e=>{if(['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName))return;if(tab!=='review'||!revealed)return;if(e.key==='1')grade(reviewId,'again');if(e.key==='2')grade(reviewId,'hard');if(e.key==='3')grade(reviewId,'good');if(e.key==='4')grade(reviewId,'easy');});
 (async()=>{
