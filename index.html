@@ -367,14 +367,14 @@ function accountView(){
  <div class="panel"><h3>وضعیت اتصال</h3><div class="notice">${configured?'تنظیمات Supabase پیدا شد. می‌توانی وارد حساب شوی.':'برای فعال‌شدن حساب و همگام‌سازی، فایل config.js را با URL و کلید عمومی پروژه Supabase تکمیل کن.'}</div>
  <div id="accountState" class="small muted">${cloudUser?'وارد شده‌ای: '+esc(cloudUser.email||'حساب کاربری'):'هنوز وارد حساب نشده‌ای.'}</div>
  <form id="authForm"><div class="fields"><div class="field"><label for="authEmail">ایمیل</label><input id="authEmail" type="email" required autocomplete="email" placeholder="name@example.com"></div><div class="field"><label for="authPassword">رمز عبور</label><input id="authPassword" type="password" required minlength="8" autocomplete="current-password" placeholder="حداقل ۸ کاراکتر"></div></div><div class="form-actions"><button class="btn primary" type="submit" ${configured?'':'disabled'}>ورود</button><button class="btn secondary" type="button" data-action="signup" ${configured?'':'disabled'}>ساخت حساب</button><button class="btn ghost" type="button" data-action="signout" ${cloudUser?'':'disabled'}>خروج</button></div></form>
- <hr class="divider"><h3>همگام‌سازی ابری</h3><p class="small muted">پس از ورود، کتابخانه همان حساب از فضای ابری بارگذاری می‌شود. اطلاعات محلیِ قبل از ورود به‌صورت خودکار وارد حساب نمی‌شود و پیش از جایگزینی، نسخه پشتیبان محلی نگهداری خواهد شد. دستگاه‌هایی که قبلاً به همین حساب متصل شده‌اند، تغییرات همگام‌نشده خود را طبق روال عادی ادغام می‌کنند.</p><div class="action-row"><button class="btn primary" data-action="sync-now" ${cloudUser?'':'disabled'}>همگام‌سازی اکنون</button><span id="syncState" class="small muted">${cloudUser?'آماده همگام‌سازی':'برای همگام‌سازی ابتدا وارد شو.'}</span></div></div>
+ <hr class="divider"><h3>همگام‌سازی ابری</h3><p class="small muted">پس از ورود، کتابخانه همان حساب از فضای ابری بارگذاری می‌شود. اطلاعات محلیِ قبل از ورود به‌صورت خودکار وارد حساب نمی‌شود و پیش از جایگزینی، نسخه پشتیبان محلی نگهداری خواهد شد. در هر ورود، نسخه ابری حساب معیار است؛ اطلاعات محلی قبلی فقط پشتیبان می‌شود و خودکار با حساب ادغام نخواهد شد.</p><div class="action-row"><button class="btn primary" data-action="sync-now" ${cloudUser?'':'disabled'}>همگام‌سازی اکنون</button><span id="syncState" class="small muted">${cloudUser?'آماده همگام‌سازی':'برای همگام‌سازی ابتدا وارد شو.'}</span></div></div>
  <div class="panel"><h3>امنیت و حریم خصوصی</h3><ul class="small"><li>کلید عمومی anon در مرورگر قرار می‌گیرد؛ امنیت داده‌ها با Row Level Security اعمال می‌شود.</li><li>هر رکورد به شناسه کاربر متصل است.</li><li>رمز عبور در برنامه ذخیره نمی‌شود؛ مدیریت آن بر عهده Supabase Auth است.</li><li>نسخه محلی حتی بدون اتصال ابری قابل استفاده است.</li></ul></div>`;
 }
 async function refreshAuthState(){
  const sb=initSupabase();if(!sb)return;
  const {data:sessionData}=await sb.auth.getSession();cloudUser=sessionData?.session?.user||null;
  if(tab==='account')render();
- if(cloudUser) await syncCloud();
+ if(cloudUser) await syncCloud(false,true);
 }
 async function authSubmit(signup=false){
  const sb=initSupabase();if(!sb){showToast('ابتدا تنظیمات Supabase را تکمیل کن.');return;}
@@ -385,7 +385,7 @@ async function authSubmit(signup=false){
  cloudUser=result.data.session?.user||null;
  showToast(signup?'حساب درخواست شد؛ اگر تأیید ایمیل فعال باشد، ایمیلت را تأیید کن.':'ورود موفق بود.');
  render();
- if(cloudUser) await syncCloud();
+ if(cloudUser) await syncCloud(false,true);
 }
 async function signOut(){
  const sb=initSupabase();if(!sb)return;const {error}=await sb.auth.signOut();
@@ -398,16 +398,16 @@ function persistCloudSnapshot(){
  try{const req=indexedDB.open('LexiRecallDB',1);req.onsuccess=()=>{const db=req.result;const tx=db.transaction('state','readwrite');tx.objectStore('state').put({key:'main',value:snapshot,updatedAt:stamp});tx.oncomplete=()=>db.close();tx.onerror=()=>db.close();};}catch(e){}
 }
 function hasLocalLibrary(){return !!(data.categories.length||data.cards.length||data.history.length);}
-async function syncCloud(manual=false){
+async function syncCloud(manual=false,cloudAuthoritative=false){
  const sb=initSupabase();if(!sb||!cloudUser)return;
  if(cloudBusy){cloudSyncNeedsRun=true;return;}
  if(cloudSyncTimer){clearTimeout(cloudSyncTimer);cloudSyncTimer=null;}
- cloudBusy=true;setSyncMessage('در حال بررسی و ادغام اطلاعات ابری و محلی…');
+ cloudBusy=true;setSyncMessage(cloudAuthoritative?'در حال دریافت نسخه اصلی از فضای ابری…':'در حال همگام‌سازی اطلاعات…');
  try{
   const userId=cloudUser.id;
   const ownerKey='lexirecall_local_owner_v1',previousOwner=localStorage.getItem(ownerKey);
   const switchingAccounts=!!(previousOwner&&previousOwner!==userId&&hasLocalLibrary());
-  if(switchingAccounts){
+  if(switchingAccounts && !cloudAuthoritative){
    try{localStorage.setItem('lexirecall_account_switch_backup_'+previousOwner,JSON.stringify({savedAt:new Date().toISOString(),data:JSON.parse(JSON.stringify(data))}));}catch(e){}
    const switchToCloud=confirm('این دستگاه قبلاً با حساب دیگری استفاده شده است. برای جلوگیری از مخلوط شدن اطلاعات دو حساب، اطلاعات محلی فعلی پشتیبان‌گیری و با اطلاعات حساب جدید جایگزین می‌شود. ادامه می‌دهی؟');
    if(!switchToCloud){setSyncMessage('تغییر حساب متوقف شد؛ اطلاعات محلی دست‌نخورده ماند.');return;}
@@ -420,6 +420,53 @@ async function syncCloud(manual=false){
    fetchAllUserRows(sb,'lr_tombstones',userId)
   ]);
   if(settingsRes.error)throw settingsRes.error;
+
+  // Cloud-authoritative entry: preserve the browser snapshot, then replace it
+  // with this account's cloud snapshot. Never merge or upload local guest data.
+  if(cloudAuthoritative){
+   const backupKey='lexirecall_cloud_reload_backup_'+userId+'_'+now();
+   try{
+    localStorage.setItem(backupKey,JSON.stringify({savedAt:new Date().toISOString(),accountId:userId,data:JSON.parse(JSON.stringify(data)),tombstones:localStorage.getItem('lexirecall_tombstones_v1')||'[]'}));
+   }catch(e){throw new Error('پشتیبان‌گیری از اطلاعات فعلی مرورگر ناموفق بود؛ برای جلوگیری از ازدست‌رفتن اطلاعات، بارگذاری ابری متوقف شد.');}
+   const cloudTombMap=new Map(remoteTombs.map(t=>[String(t.kind)+'|'+String(t.record_id||t.id),Number(t.deleted_at_ms||t.deletedAt||0)]));
+   const cloudCategories=remoteCats.filter(row=>{
+    const deletedAt=cloudTombMap.get('category|'+row.id)||0;
+    const stamp=Math.max(Number(row.updated_at_ms)||0,Number(row.payload?.updatedAt)||0);
+    return deletedAt<stamp;
+   }).map(row=>{
+    const c=normalizeCategory(row.payload||{});
+    c.updatedAt=Math.max(Number(row.updated_at_ms)||0,Number(row.payload?.updatedAt)||0,c.updatedAt||0);
+    c.subcategories=c.subcategories.filter(sub=>Number(sub.updatedAt||0)>(cloudTombMap.get('subcategory|'+sub.id)||0));
+    return c;
+   });
+   const cloudCards=remoteCards.filter(row=>{
+    const deletedAt=cloudTombMap.get('card|'+row.id)||0;
+    const stamp=Math.max(Number(row.updated_at_ms)||0,Number(row.payload?.updatedAt)||0);
+    return deletedAt<stamp;
+   }).map(row=>normalizeCard(row.payload||{}));
+   const cloudHistory=remoteLogs.map(row=>row.payload||{id:row.card_id,at:new Date(row.reviewed_at).getTime(),rating:row.rating}).filter(h=>{
+    const key=`${h.id}|${h.at}|${h.rating}`;
+    return !cloudTombMap.has('review|'+key)&&!cloudTombMap.has('card|'+h.id);
+   });
+   const cloudSettings={...defaultData().settings,...(settingsRes.data?.payload||{})};
+   cloudSettings.practiceProgress=(cloudSettings.practiceProgress&&typeof cloudSettings.practiceProgress==='object')?cloudSettings.practiceProgress:{};
+   data={version:2,categories:cloudCategories,cards:cloudCards,history:cloudHistory,settings:cloudSettings};
+   try{
+    localStorage.setItem('lexirecall_tombstones_v1',JSON.stringify(remoteTombs.map(t=>({kind:t.kind,id:t.record_id||t.id,deletedAt:Number(t.deleted_at_ms||t.deletedAt||0)}))));
+    const settingsStamp=settingsRes.data?.updated_at?new Date(settingsRes.data.updated_at).getTime():0;
+    localStorage.setItem('lexirecall_settings_updated_at_'+userId,String(settingsStamp));
+    localStorage.setItem('lexirecall_settings_updated_at',String(settingsStamp));
+    localStorage.removeItem('lexirecall_pending_cloud_replace_v1');
+   }catch(e){}
+   persistCloudSnapshot();
+   localStorage.setItem('lexirecall_cloud_initialized_'+userId,'1');
+   localStorage.setItem('lexirecall_local_owner_v1',userId);
+   render();
+   setSyncMessage('نسخه ابری حساب بارگذاری شد · '+new Date().toLocaleTimeString('fa-IR'));
+   showToast('اطلاعات فضای ابری بارگذاری شد؛ اطلاعات قبلی مرورگر فقط در نسخه پشتیبان باقی ماند.');
+   return;
+  }
+
   const initKey='lexirecall_cloud_initialized_'+userId;
   const firstSync=localStorage.getItem(initKey)!=='1';
   const ownerKnown=previousOwner===userId;
@@ -450,7 +497,7 @@ async function syncCloud(manual=false){
    // records from the account being opened.
    localStorage.removeItem('lexirecall_pending_cloud_replace_v1');
    localStorage.removeItem('lexirecall_first_sync_choice_'+userId);
-  }else if(switchingAccounts){
+  }else if(switchingAccounts && !cloudAuthoritative){
    try{localStorage.setItem('lexirecall_account_switch_backup_'+previousOwner,JSON.stringify({savedAt:new Date().toISOString(),data:JSON.parse(JSON.stringify(data))}));}catch(e){}
    internalCloudWrite=true;try{data=defaultData();save();}finally{internalCloudWrite=false;}
    localStorage.removeItem('lexirecall_pending_cloud_replace_v1');
@@ -851,7 +898,7 @@ document.addEventListener('keydown',e=>{if(['INPUT','TEXTAREA','SELECT'].include
   }
  }catch(e){console.warn('IndexedDB fallback:',e);}
  render();
- const sb=initSupabase();if(sb){sb.auth.onAuthStateChange((_event,session)=>{const previous=cloudUser?.id||null;cloudUser=session?.user||null;if(tab==='account')render();if(cloudUser&&cloudUser.id!==previous)Promise.resolve().then(()=>syncCloud());});refreshAuthState();}
+ const sb=initSupabase();if(sb){sb.auth.onAuthStateChange((_event,session)=>{const previous=cloudUser?.id||null;cloudUser=session?.user||null;if(tab==='account')render();if(cloudUser&&cloudUser.id!==previous)Promise.resolve().then(()=>syncCloud(false,true));});refreshAuthState();}
  if('serviceWorker' in navigator && location.protocol.startsWith('http'))navigator.serviceWorker.register('./sw.js').catch(console.warn);
 })();
 })();
