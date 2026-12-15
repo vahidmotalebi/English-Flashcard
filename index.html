@@ -769,7 +769,7 @@ function lessonMasteryView(){
   const items=cards.map(c=>lessonCardMastery(c,historyIndex));
   lessons.push({key:'loose-'+key,name:'بدون درس مشخص',category:cat?.name||'بدون دسته اصلی',total:cards.length,score:Math.round(items.reduce((n,x)=>n+x.score,0)/Math.max(1,items.length)),mastered:items.filter(x=>x.status==='mastered').length,needs:items.filter(x=>x.status==='due').length,learning:items.filter(x=>x.status==='learning').length,due:items.filter(x=>x.due).length});
  });
- const totalCards=data.cards.length,allItems=data.cards.map(lessonCardMastery);
+ const totalCards=data.cards.length,allItems=data.cards.map(c=>lessonCardMastery(c,historyIndex));
  const overall=totalCards?Math.round(allItems.reduce((n,x)=>n+x.score,0)/totalCards):0;
  const mastered=allItems.filter(x=>x.status==='mastered').length,needs=allItems.filter(x=>x.status==='due').length;
  const statusLabel=s=>s==='mastered'?'مسلط':s==='due'?'نیازمند مرور':'یادگیری اولیه';
